@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Go Meter
+Comment=Monitor limitów OpenCode Go
+Exec=go-meter
+Icon=go-meter
+Categories=Utility;Monitor;
+Terminal=false
+StartupNotify=false
+Actions=Demo;
+
+[Desktop Action Demo]
+Name=Demo bez klucza
+Exec=go-meter --demo
