@@ -20,18 +20,24 @@ from . import paths
 from .api import decode_billing, decode_csv, decode_go, download, safe_error
 from .billing import actual_spend_stats
 from .config import Settings, SettingsError, load_config
-from .constants import APP_NAME, BILLING, GO, EXPORT, NAMES, VERSION
+from .constants import APP_NAME, BILLING, GO, EXPORT, VERSION
 from .desktop import Desktop, Tray, configure, key_dialog, vault
 from .history import History
+from .i18n import meter_names, state_label, tr
 from .models import Meter, Row, desk_stats, group, today, total, within
 from .ui import Dashboard, theme
 
 
-def sample_data(now):
+def sample_data(now, lang="pl"):
     """Przykładowe dane żyją tylko w pamięci, z osobną historią i bez HTTP."""
     limits = {
         k: Meter(left, now + offset)
         for k, left, offset in (("rolling", 87, 8402), ("weekly", 23, 145193), ("monthly", 7, 1501924))
+    }
+    names_en = {
+        "Orkiestrator": "Orchestrator", "Przegląd kodu": "Code review",
+        "Dokumenty": "Documents", "Wideo": "Video", "Selekcja": "Selection",
+        "Obrazy": "Images", "OpenCode": "OpenCode",
     }
     rows = []
     for i in range(90):
@@ -49,8 +55,9 @@ def sample_data(now):
             kind = "member" if name == "OpenCode" else "service_account"
             uid = ("user_" if kind == "member" else "svcacct_") + hashlib.sha256(name.encode()).hexdigest()[:10]
             calls = count if not i else round(count * (0.6 + (17 * i) % 30 / 25))
+            display = names_en.get(name, name) if lang == "en" else name
             rows.append(Row(
-                today() - timedelta(days=i), kind, uid, name, "opencode", model, calls,
+                today() - timedelta(days=i), kind, uid, display, "opencode", model, calls,
                 8951 * calls, 0 if model.startswith("jev") else 1324 * calls,
                 3921 * calls, 35 * calls, Decimal(fee) * calls,
             ))
@@ -90,7 +97,7 @@ class Monitor:
         def warn(msg):
             QMessageBox.warning(
                 None, "Go Meter",
-                "Niepoprawne ustawienia. Użyję domyślnych do czasu poprawki.\n" + msg,
+                tr("pl", "bad_settings") + msg,
             )
 
         self.raw, self.cfg = load_config(self.demo, warn=warn)
@@ -108,12 +115,13 @@ class Monitor:
         self.dialog = False
         self.version = 0
         self.state_msg = ""
+        self.state_msg_key = ""
         try:
             if not self.demo:
                 paths.prepare_private_dir(paths.STATE)
             self.history = History(":memory:" if self.demo else paths.STATE / "history.sqlite3")
         except (sqlite3.Error, OSError):
-            self.state_msg = "Historia lokalna niedostępna"
+            self.state_msg_key = "history_unavailable"
         self.reset(token)
         self.tick()
         if self.demo or (self.cfg.show and not args.autostart) or not self.window.tray_ok:
@@ -143,7 +151,7 @@ class Monitor:
         self.desktop.next = 0
         if self.demo:
             now = time.time()
-            meters, rows = sample_data(now)
+            meters, rows = sample_data(now, self.cfg.language)
             self.window.meters = meters
             self.window.rates = {"rolling": 5.1, "weekly": 1.6, "monthly": 0.21}
             self.balance = {
@@ -185,7 +193,7 @@ class Monitor:
                     value = decode_csv(payload)
                 error = ""
             except Exception as exc:
-                value, error = None, safe_error(exc, go)
+                value, error = None, safe_error(exc, go, self.cfg.language, kind == "balance")
             results.put((generation, kind, value, error, days, ref))
 
         threading.Thread(target=read, daemon=True, name="read-" + kind).start()
@@ -241,7 +249,10 @@ class Monitor:
                 if prev and meter.reset == prev.reset and any(
                     meter.left <= n < prev.left for n in self.cfg.alerts
                 ):
-                    self.tray.warn(f"{NAMES[kind]} · zużyto {meter.used}%")
+                    self.tray.warn(tr(
+                        self.cfg.language, "warn_used",
+                        name=meter_names(self.cfg.language)[kind], used=meter.used,
+                    ))
         self.pool_time = now
         self.window.meters = data
         self.desktop.next = 0
@@ -250,7 +261,7 @@ class Monitor:
                 self.history.add(self.scope, data, now, self.cfg.history)
                 self.window.rates = self.history.rates(self.scope, data, now, self.cfg.forecast)
             except sqlite3.Error:
-                self.state_msg = "Błąd historii lokalnej"
+                self.state_msg_key = "history_error"
                 self.window.rates = {}
         if self.window.tabs.currentIndex() == 6:
             self.window.render()
@@ -289,16 +300,18 @@ class Monitor:
         if trigger.exists():
             trigger.unlink(missing_ok=True)
             w.bring()
+        lang = self.cfg.language
         state = (
-            "DEMO" if self.demo else "BŁĄD" if self.errors["pool"] else
-            "ONLINE" if w.meters else "ŁĄCZĘ"
+            "DEMO" if self.demo else "ERROR" if self.errors["pool"] else
+            "ONLINE" if w.meters else "CONNECTING"
         )
         if not self.demo and w.meters and any(m.reset <= now for m in w.meters.values()):
             state = "RESET"
         color = (self.cfg.green if state == "ONLINE" else
                  self.cfg.yellow if self.demo else self.cfg.orange)
-        if w.badge.text() != state or not w.badge.styleSheet():
-            w.badge.setText(state)
+        state_text = state_label(lang, state)
+        if w.badge.text() != state_text or not w.badge.styleSheet():
+            w.badge.setText(state_text)
             w.badge.setStyleSheet(
                 "font:bold 10px 'DejaVu Sans'; color:" + color +
                 "; padding:5px 9px; background:#1D2A38; border-radius:9px"
@@ -309,20 +322,22 @@ class Monitor:
             return datetime.fromtimestamp(t).strftime("%H:%M:%S") if t else "—"
 
         w.note.setText(
-            "Limity Go   •   " + (self.errors["pool"] or stamp(self.pool_time)) +
-            "      /      Raport kont   •   " + (self.errors["report"] or stamp(self.report_time))
+            tr(lang, "note_limits") + (self.errors["pool"] or stamp(self.pool_time)) +
+            tr(lang, "note_report") + (self.errors["report"] or stamp(self.report_time))
         )
         self.tray.update(self.cfg, w.meters, now, self.stats, state, self.pool_time)
         self.desktop.update(w.meters, now, self.stats, state, self.pool_time)
         w.refresh.setEnabled(not self.pending)
         details = [self.desktop.label]
         if self.demo:
-            details.append("Dane przykładowe • bez połączenia")
+            details.append(tr(lang, "demo_offline"))
         else:
-            details.append("Reset lokalnie • raport UTC")
+            details.append(tr(lang, "reset_report"))
         if not w.tray_ok:
-            details.append("Brak ikony w panelu")
-        if self.state_msg:
+            details.append(tr(lang, "no_tray"))
+        if self.state_msg_key:
+            details.append(tr(lang, self.state_msg_key))
+        elif self.state_msg:
             details.append(self.state_msg)
         w.sync.setText("    /    ".join(details))
         if w.tabs.currentIndex() == 6 and w.isVisible() and int(now) % 10 == 0:
@@ -353,6 +368,9 @@ class Monitor:
         prior = w.cfg
         w.cfg = cfg
         w.badge.setStyleSheet("")
+        if prior.language != cfg.language:
+            w.set_language(cfg.language)
+        self.tray.retranslate(cfg)
         if prior.top != cfg.top:
             w.pin.setChecked(cfg.top)
             w.toggle_pin()
@@ -367,7 +385,7 @@ class Monitor:
         try:
             self.apply(edit_value(self.raw, section, key, value))
         except Exception as exc:
-            QMessageBox.warning(self.window, "Ustawienia", str(exc)[:250])
+            QMessageBox.warning(self.window, tr(self.cfg.language, "settings"), str(exc)[:250])
 
     def settings(self):
         if self.dialog:
@@ -379,7 +397,7 @@ class Monitor:
             self.dialog = False
 
     def login(self):
-        key = key_dialog(self.window)
+        key = key_dialog(self.window, self.cfg.language)
         if key:
             self.reset(key)
             self.tick()
@@ -433,7 +451,11 @@ def main(argv=None):
         (root / "show").touch()
         return 0
     if not args.demo:
-        token = (token if paths.valid_token(token) else "") or paths.read_api_key_file() or vault("lookup") or key_dialog(None)
+        try:
+            lang = Settings.from_file().language
+        except Exception:
+            lang = "pl"
+        token = (token if paths.valid_token(token) else "") or paths.read_api_key_file() or vault("lookup") or key_dialog(None, lang)
         if not token:
             lock.unlock()
             return 0

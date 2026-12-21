@@ -63,6 +63,16 @@ class RenderAndUiTests(unittest.TestCase):
         self.assertNotIn("@", text)
         self.assertIn("minimum_width = 336, maximum_width = 336", text)
         self.assertIn("minimum_height = 622", text)
+        self.assertNotIn("sticky", text)
+        self.assertIn("xinerama_head = 0", text)
+        sticky = Settings.from_text(
+            (paths.APP_DIR / "settings.ini").read_text(encoding="utf-8").replace(
+                "# show_only_main_screen = yes", "show_only_main_screen = no"
+            )
+        )
+        sticky_text = conky_text(sticky, 336, 622)
+        self.assertIn("sticky", sticky_text)
+        self.assertNotIn("xinerama_head = 0", sticky_text)
         with tempfile.TemporaryDirectory() as tmp:
             template = Path(tmp) / "bad.in"
             template.write_text("x = @UNKNOWN@", encoding="utf-8")
@@ -72,10 +82,27 @@ class RenderAndUiTests(unittest.TestCase):
                                desk_stats(self.data, None, {"available": Decimal("3.52")}),
                                "DEMO", time.time())
         self.assertIn("93%", tooltip_text)
-        self.assertIn("Stan hajsu (saldo)", tooltip_text)
+        self.assertIn("Saldo konta", tooltip_text)
         self.assertIn("$3,52", tooltip_text)
         self.assertIn("Z konta", tooltip_text)
         self.assertNotIn("@", tooltip_text)
+        en = Settings.from_text(
+            (paths.APP_DIR / "settings.ini").read_text(encoding="utf-8").replace(
+                "# language = pl", "language = en"
+            )
+        )
+        en_text = tooltip(en, self.meters, time.time(),
+                          desk_stats(self.data, None, {"available": Decimal("3.52")}),
+                          "DEMO", time.time())
+        self.assertIn("Account balance", en_text)
+        self.assertIn("$3.52", en_text)
+        self.assertIn("Go usage", en_text)
+        stamp = time.time()
+        en_stats = desk_stats(self.data, None, {"available": Decimal("3.52")})
+        en_image = desk_image(en, self.meters, stamp, en_stats, "DEMO", stamp)
+        self.assertEqual(en_image.width(), 336)
+        self.assertEqual(en_image.height(), desk_height(en))
+        self.assertTrue(png(en_image).startswith(b"\x89PNG"))
         self.assertEqual(desktop_exec_arg("/home/kai/x"), '"/home/kai/x"')
         self.assertEqual(desktop_exec_arg("/a b/$x%"), '"/a b/\\$x%%"')
 
@@ -105,6 +132,12 @@ class RenderAndUiTests(unittest.TestCase):
         w.drill(0, 0)
         self.assertEqual(w.tabs.currentIndex(), 0)
         self.assertEqual(w.table.rowCount(), 1)
+        w.set_language("en")
+        self.assertEqual(w.tabs.tabText(0), "Models")
+        self.assertEqual(w.refresh.text(), "Refresh")
+        self.assertEqual(w.period.itemText(0), "Today · UTC")
+        w.set_language("pl")
+        self.assertEqual(w.tabs.tabText(0), "Modele")
         w.set_rows(None)
         self.assertEqual(w.table.rowCount(), 0)
         w.close()

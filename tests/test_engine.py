@@ -41,9 +41,21 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(cfg.meter, "maximum")
         self.assertEqual(cfg.levels, (75, 90))
         self.assertEqual(cfg.scale, 1.0)
+        self.assertEqual(cfg.language, "pl")
+        self.assertTrue(cfg.show_only_main_screen)
         self.assertIn(IMAGES[0], cfg.media)
         self.assertEqual(cfg.pins, PINS)
         self.assertEqual(cfg.font, "DejaVu Sans")
+
+    def test_language_and_main_screen(self):
+        base = self.raw_default()
+        en = Settings.from_text(base.replace("# language = pl", "language = en"))
+        self.assertEqual(en.language, "en")
+        self.assertTrue(en.show_only_main_screen)
+        off = Settings.from_text(base.replace("# show_only_main_screen = yes", "show_only_main_screen = no"))
+        self.assertFalse(off.show_only_main_screen)
+        with self.assertRaises(SettingsError):
+            Settings.from_text(base.replace("# language = pl", "language = de"))
 
     def test_colors(self):
         cfg = Settings.from_text(self.raw_default())
@@ -141,6 +153,12 @@ class FormatAndModelTests(unittest.TestCase):
         self.assertEqual(usd(Decimal("26.31013158"), 2), "26,31")
         self.assertEqual(usd(Decimal("0.0000485")), "0,000049")
         self.assertEqual(usd(None), "—")
+        self.assertEqual(number(1234567, "en"), "1,234,567")
+        self.assertEqual(compact(12345, "en"), "12.3k")
+        self.assertEqual(compact(1234567, "en"), "1.23M")
+        self.assertEqual(money(Decimal("0.008"), "en"), "0.008")
+        self.assertEqual(usd(Decimal("0.83596824"), lang="en"), "0.84")
+        self.assertEqual(usd(Decimal("26.31013158"), 2, "en"), "26.31")
 
     def test_meter_and_selected(self):
         self.assertEqual(decode_meter_left(12.4), 88)

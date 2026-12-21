@@ -14,11 +14,11 @@ from PyQt5.QtWidgets import (
 )
 
 from . import paths
-from .constants import NAMES
 from .format import number, usd
+from .i18n import meter_label, meter_modes, meter_names, state_label, tr
 from .models import selected
 from .render import countdown, desk_image, png, tray_image
-from .ui import METER_MODES, button, label, row
+from .ui import button, label, row
 
 
 def vault(command, token=""):
@@ -48,32 +48,29 @@ def vault(command, token=""):
         return ""
 
 
-def key_dialog(owner):
+def key_dialog(owner, lang="pl"):
     d = QDialog(owner)
-    d.setWindowTitle("Go Meter  ·  Dostęp do OpenCode")
+    d.setWindowTitle(tr(lang, "key_title"))
     d.setMinimumWidth(440)
     layout = QVBoxLayout(d)
     layout.setContentsMargins(23, 21, 23, 21)
     layout.setSpacing(12)
-    header = label("Połącz z OpenCode Go")
+    header = label(tr(lang, "key_header"))
     header.setObjectName("brand")
     layout.addWidget(header)
-    blurb = label(
-        "Użyj klucza abonenta lub konta serwisowego w tym samym workspace. "
-        "Do raportu kont wymagane jest uprawnienie Usage → Read. Monitor nie wywołuje modeli."
-    )
+    blurb = label(tr(lang, "key_blurb"))
     blurb.setWordWrap(True)
     layout.addWidget(blurb)
     edit = QLineEdit()
     edit.setEchoMode(QLineEdit.Password)
-    edit.setPlaceholderText("Wklej klucz API na tym komputerze")
+    edit.setPlaceholderText(tr(lang, "key_placeholder"))
     layout.addWidget(edit)
-    remember = QCheckBox("Zapamiętaj w systemowym pęku kluczy")
+    remember = QCheckBox(tr(lang, "key_remember"))
     remember.setEnabled(bool(shutil.which("secret-tool")))
     layout.addWidget(remember)
     info = label(
-        "Bez tej opcji klucz będzie użyty tylko w tej sesji." if remember.isEnabled()
-        else "Tryb sesji. Zapis wymaga libsecret-tools i systemowego pęku kluczy.", True
+        tr(lang, "key_session_only") if remember.isEnabled()
+        else tr(lang, "key_session_mode"), True
     )
     layout.addWidget(info)
     foot = row(layout)
@@ -82,8 +79,8 @@ def key_dialog(owner):
         lambda: QDesktopServices.openUrl(QUrl("https://opencode.ai/console")),
     ))
     foot.addStretch()
-    foot.addWidget(button("Anuluj", d.reject))
-    ok = button("Połącz", d.accept, True)
+    foot.addWidget(button(tr(lang, "cancel"), d.reject))
+    ok = button(tr(lang, "key_connect"), d.accept, True)
     ok.setDefault(True)
     ok.setEnabled(False)
     edit.textChanged.connect(
@@ -95,8 +92,7 @@ def key_dialog(owner):
         return ""
     token = edit.text().strip()
     if remember.isChecked() and not vault("store", token):
-        QMessageBox.warning(owner, "Pęk kluczy",
-                            "Nie udało się zapisać. Klucz będzie użyty tylko w tej sesji.")
+        QMessageBox.warning(owner, tr(lang, "keyring_title"), tr(lang, "keyring_save_failed"))
     edit.clear()
     return token
 
@@ -130,14 +126,15 @@ def startup(enable, autostart_path=None, meter_path=None):
 
 def configure(app):
     """Edytor czyta pełny plik, waliduje i dopiero wtedy zapisuje zmiany."""
+    lang = getattr(app.cfg, "language", "pl")
     d = QDialog(app.window)
-    d.setWindowTitle("Go Meter  ·  Ustawienia")
+    d.setWindowTitle(tr(lang, "settings_title"))
     d.resize(710, 560)
     v = QVBoxLayout(d)
     v.setContentsMargins(18, 18, 18, 18)
     v.setSpacing(10)
     path_label = label(
-        "Tryb demo • zmiany tylko do zamknięcia" if app.demo else str(paths.SETTINGS), True
+        tr(lang, "demo_edits") if app.demo else str(paths.SETTINGS), True
     )
     path_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
     v.addWidget(path_label)
@@ -145,11 +142,11 @@ def configure(app):
     editor.setPlainText(app.raw)
     editor.setStyleSheet("font: 12px 'DejaVu Sans Mono';")
     v.addWidget(editor, 1)
-    auto = QCheckBox("Uruchamiaj po zalogowaniu do systemu")
+    auto = QCheckBox(tr(lang, "autostart_check"))
     auto.setChecked(paths.AUTOSTART.exists() and not app.demo)
     auto.setEnabled(not app.demo)
     v.addWidget(auto)
-    v.addWidget(label("Autostart wymaga zapamiętanego klucza, pliku api-key 0600 lub zmiennej OPENCODE_API_KEY.", True))
+    v.addWidget(label(tr(lang, "autostart_hint"), True))
 
     def save():
         try:
@@ -158,63 +155,71 @@ def configure(app):
                 startup(auto.isChecked())
             d.accept()
         except Exception as exc:
-            QMessageBox.warning(d, "Sprawdź ustawienia", str(exc)[:300])
+            QMessageBox.warning(d, tr(lang, "warning_settings"), str(exc)[:300])
 
     def forget():
         if QMessageBox.question(
-            d, "Klucz",
-            "Usunąć zapis Go Meter z systemowego pęku kluczy? Bieżąca sesja pozostanie aktywna.",
+            d, tr(lang, "keyring_title"), tr(lang, "keyring_forget_q"),
         ) == QMessageBox.Yes:
-            msg = "Usunięto zapis." if vault("clear") else "Nie znaleziono zapisu albo pęk jest niedostępny."
-            QMessageBox.information(d, "Pęk kluczy", msg)
+            msg = tr(lang, "keyring_removed") if vault("clear") else tr(lang, "keyring_not_found")
+            QMessageBox.information(d, tr(lang, "keyring_title"), msg)
 
     buttons = row(v)
     buttons.addWidget(button(
-        "Domyślne",
+        tr(lang, "defaults"),
         lambda: editor.setPlainText((paths.APP_DIR / "settings.ini").read_text(encoding="utf-8")),
     ))
     if not app.demo:
-        buttons.addWidget(button("Zmień klucz", lambda: (d.reject(), app.login())))
-        buttons.addWidget(button("Usuń zapis klucza", forget))
+        buttons.addWidget(button(tr(lang, "change_key"), lambda: (d.reject(), app.login())))
+        buttons.addWidget(button(tr(lang, "remove_key"), forget))
     buttons.addStretch()
-    buttons.addWidget(button("Anuluj", d.reject))
-    buttons.addWidget(button("Zastosuj", save, True))
+    buttons.addWidget(button(tr(lang, "cancel"), d.reject))
+    buttons.addWidget(button(tr(lang, "apply"), save, True))
     d.exec_()
 
 
 def tooltip(cfg, meters, now, stats, state, stamp):
     """Zwykły tekst, bo część paneli X11 nie interpretuje HTML."""
-    lines = ["Zużycie Go · " + state + " · " + METER_MODES[cfg.meter]]
-    for k, title in NAMES.items():
+    lang = getattr(cfg, "language", "pl")
+    names = meter_names(lang)
+    lines = [
+        f"{tr(lang, 'tooltip_usage')} · {state_label(lang, state)} · {meter_label(lang, cfg.meter)}"
+    ]
+    for k, title in names.items():
         m = meters.get(k)
         if not m or m.reset <= now:
             lines.append(title + "   —")
             continue
         dt = datetime.fromtimestamp(m.reset).strftime("%d.%m %H:%M")
-        lines.append(f"{title}   {m.used}%   ·   za {countdown(m, now)}   ·   {dt}")
+        lines.append(f"{title}   {m.used}%   ·   {tr(lang, 'tooltip_in')} {countdown(m, now)}   ·   {dt}")
     if stats:
         balance = stats.get("balance")
         available = balance.get("available") if isinstance(balance, dict) else None
         if available is None and isinstance(balance, dict):
             available = balance.get("balance")
         lines.append(
-            "Stan hajsu (saldo)   ·   "
-            + ("$" + usd(available, 2) if available is not None else "—")
+            tr(lang, "tooltip_balance") + "   ·   "
+            + ("$" + usd(available, 2, lang) if available is not None else "—")
         )
         actual = stats.get("actual")
         if actual:
             spend_line = (
-                f"Z konta ponad limit Go   ·   dziś ${usd(actual.get('today'))}"
-                f"   ·   7 dni ${usd(actual.get('week'), 2)}   ·   30 dni ${usd(actual.get('month'), 2)}"
+                f"{tr(lang, 'tooltip_from_account')}   ·   {tr(lang, 'today_word')} ${usd(actual.get('today'), lang=lang)}"
+                f"   ·   {tr(lang, 'days_7_lower')} ${usd(actual.get('week'), 2, lang)}"
+                f"   ·   {tr(lang, 'days_30_lower')} ${usd(actual.get('month'), 2, lang)}"
             )
         else:
-            spend_line = "Z konta ponad limit Go   ·   dziś —   ·   7 dni —   ·   30 dni —"
+            spend_line = (
+                f"{tr(lang, 'tooltip_from_account')}   ·   {tr(lang, 'today_word')} —"
+                f"   ·   {tr(lang, 'days_7_lower')} —   ·   {tr(lang, 'days_30_lower')} —"
+            )
         lines.append(spend_line)
-        lines.append(
-            f"Dziś UTC   ·   API {number(stats['api'])}   ·   osobiste {number(stats['member'])}"
-        )
+        lines.append(tr(
+            lang, "tooltip_today_utc_api",
+            api=number(stats["api"], lang), member=number(stats["member"], lang),
+        ))
     if stamp:
-        lines.append("Odczyt Go   " + datetime.fromtimestamp(stamp).strftime("%H:%M:%S"))
+        lines.append(f"{tr(lang, 'tooltip_go_read')}   " + datetime.fromtimestamp(stamp).strftime("%H:%M:%S"))
     return "\n".join(lines)
 
 
@@ -225,21 +230,54 @@ class Tray:
         self.obj.activated.connect(self.click)
         self.obj.messageClicked.connect(app.window.bring)
         self.menu = QMenu(app.window)
-        self.menu.addAction("Pokaż widżet", app.window.bring)
-        self.menu.addAction("Odśwież", app.refresh)
-        sub = self.menu.addMenu("Procent przy zegarku")
-        self.opts = QActionGroup(sub)
-        for k, title in METER_MODES.items():
-            action = sub.addAction(title)
+        self.show_action = self.menu.addAction("", app.window.bring)
+        self.refresh_action = self.menu.addAction("", app.refresh)
+        self.meter_menu = self.menu.addMenu("")
+        self.opts = QActionGroup(self.meter_menu)
+        for k in ("maximum", "rolling", "weekly", "monthly"):
+            action = self.meter_menu.addAction(k)
             action.setCheckable(True)
             action.setData(k)
             self.opts.addAction(action)
         self.opts.triggered.connect(lambda act: app.set_opt("tray", "meter", act.data()))
-        self.menu.addAction("Ustawienia", app.settings)
+        self.language_menu = self.menu.addMenu("")
+        self.lang_group = QActionGroup(self.language_menu)
+        self.lang_actions = {}
+        for code in ("pl", "en"):
+            action = self.language_menu.addAction(code.upper())
+            action.setCheckable(True)
+            action.setData(code)
+            self.lang_actions[code] = action
+            self.lang_group.addAction(action)
+        self.lang_group.triggered.connect(lambda act: app.set_opt("monitor", "language", act.data()))
+        self.main_screen_action = self.menu.addAction("")
+        self.main_screen_action.setCheckable(True)
+        self.main_screen_action.triggered.connect(
+            lambda checked: app.set_opt("desktop", "show_only_main_screen", "yes" if checked else "no")
+        )
+        self.settings_action = self.menu.addAction("", app.settings)
         self.menu.addSeparator()
-        self.menu.addAction("Zakończ Go Meter", app.quit)
+        self.quit_action = self.menu.addAction("", app.quit)
         self.obj.setContextMenu(self.menu)
         self.icon_key = None
+        self.retranslate(app.cfg)
+
+    def retranslate(self, cfg):
+        lang = getattr(cfg, "language", "pl")
+        self.show_action.setText(tr(lang, "tray_show"))
+        self.refresh_action.setText(tr(lang, "refresh"))
+        self.meter_menu.setTitle(tr(lang, "tray_meter_menu"))
+        modes = meter_modes(lang)
+        for action in self.opts.actions():
+            action.setText(modes.get(action.data(), action.data()))
+            action.setChecked(action.data() == cfg.meter)
+        self.language_menu.setTitle(tr(lang, "tray_language"))
+        for code, action in self.lang_actions.items():
+            action.setChecked(code == lang)
+        self.main_screen_action.setText(tr(lang, "tray_only_main_screen"))
+        self.main_screen_action.setChecked(bool(getattr(cfg, "show_only_main_screen", True)))
+        self.settings_action.setText(tr(lang, "settings"))
+        self.quit_action.setText(tr(lang, "tray_quit"))
 
     def click(self, reason):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
@@ -285,12 +323,20 @@ def conky_text(cfg, w, h, template_path=None):
         "Y": cfg.y,
         "WIDTH": w,
         "HEIGHT": h,
+        "HINTS": (
+            "undecorated,below,skip_taskbar,skip_pager"
+            if getattr(cfg, "show_only_main_screen", True)
+            else "undecorated,below,sticky,skip_taskbar,skip_pager"
+        ),
+        "XINERAMA": (
+            "xinerama_head = 0," if getattr(cfg, "show_only_main_screen", True) else ""
+        ),
     }
 
     def replace(match):
         key = match.group(1)
         if key not in fields:
-            raise ValueError("Nieznany placeholder Conky: " + key)
+            raise ValueError(tr(getattr(cfg, "language", "pl"), "unknown_conky") + key)
         return str(fields[key])
 
     return re.sub(r"@([A-Z_]+)@", replace, text)
@@ -299,12 +345,12 @@ def conky_text(cfg, w, h, template_path=None):
 class FloatCard(QLabel):
     """Zapasowy panel Qt na systemach bez Conky. Można go przeciągać myszą."""
 
-    def __init__(self, show_details):
+    def __init__(self, show_details, lang="pl"):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnBottomHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setStyleSheet("background: transparent;")
         self.details = show_details
-        self.setToolTip("Dwuklik otwiera pełny widżet")
+        self.setToolTip(tr(lang, "float_tip"))
         self.origin = None
 
     def mousePressEvent(self, event):
@@ -329,7 +375,7 @@ class Desktop:
         self.process = None
         self.card = None
         self.next = 0
-        self.label = "Pulpit wyłączony"
+        self.label = tr(getattr(cfg, "language", "pl"), "desktop_off")
         self.folder = Path(runtime)
         self.path = self.folder / "go.png"
         self.conf = self.folder / "go.conf"
@@ -369,13 +415,24 @@ class Desktop:
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                     )
+                    if getattr(cfg, "show_only_main_screen", True):
+                        try:
+                            subprocess.Popen(
+                                ["sh", "-c",
+                                 "for i in 1 2 3 4 5 6; do wmctrl -r 'Go Meter' -t 0 "
+                                 "2>/dev/null && exit 0; sleep 0.2; done"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                            )
+                        except OSError:
+                            pass
                 self.label = "Conky"
                 return
             except OSError:
                 self.close()
                 self.use_conky = False
         if self.card is None:
-            self.card = FloatCard(self.launch)
+            self.card = FloatCard(self.launch, getattr(cfg, "language", "pl"))
             screen = QApplication.primaryScreen()
             area = screen.availableGeometry() if screen else None
             self.card.setFixedSize(image.width(), image.height())
@@ -389,7 +446,8 @@ class Desktop:
             self.card.move(x, y)
             self.card.show()
         self.card.setPixmap(QPixmap.fromImage(image))
-        self.label = "Panel Qt" if cfg.mode == "window" else "Panel Qt zamiast Conky"
+        lang = getattr(cfg, "language", "pl")
+        self.label = tr(lang, "panel_qt") if cfg.mode == "window" else tr(lang, "panel_qt_fallback")
 
     def close(self):
         if self.card is not None:

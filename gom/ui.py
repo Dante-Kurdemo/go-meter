@@ -10,8 +10,8 @@ from PyQt5.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .constants import NAMES
 from .format import clock, compact, money, number
+from .i18n import METER_KEYS, meter_names, state_label, tr
 from .models import (
     Totals, account, group, multimedia, today, total, within,
 )
@@ -56,17 +56,16 @@ QToolTip {color:#EEF6FF;background:#162433; padding:6px; border:1px solid #3D556
 QCheckBox {spacing:8px; padding:4px 0;}
 """
 
-TABS = ("Modele", "API · agenci", "App · osobiste", "Multimedia", "Koszty", "Historia", "Prognoza")
-HELP = (
-    "Udział w liczbie wywołań. Raport nie podaje procentu puli zużytego przez model.",
-    "Konta serwisowe. Kliknij dwukrotnie konto, aby zobaczyć jego modele.",
-    "Konta osobiste obejmują aplikację i API osobiste. Dwuklik pokazuje modele konta.",
-    "Generowanie obrazów i wideo. Liczba wywołań może różnić się od liczby zwróconych plików.",
-    "Tylko wiersze z kosztem powyżej zera. Kwota z raportu nie obejmuje abonamentu ani salda.",
-    "Dni według UTC, bez dni o zerowym ruchu. Kliknij nagłówek, aby zmienić sortowanie.",
-    "Tempo w punktach procentowych na godzinę. Szacunek od 30 minut obserwacji w tym samym oknie.",
+TAB_KEYS = (
+    "tab_models", "tab_api", "tab_app", "tab_multimedia", "tab_costs", "tab_history", "tab_forecast",
 )
-METER_MODES = {"maximum": "Najwyższy %", **NAMES}
+PERIOD_ITEMS = (
+    (1, "period_1"), (7, "period_7"), (30, "period_30"), (90, "period_90"),
+)
+
+
+def tabs_for(lang):
+    return [tr(lang, key) for key in TAB_KEYS]
 
 
 def theme(app):
@@ -112,9 +111,10 @@ def button(s, fn, main=False):
 class Tile(QWidget):
     """Karta jednego okna limitów. Wartość zmienia się po odczycie API."""
 
-    def __init__(self, key):
+    def __init__(self, key, lang="pl"):
         super().__init__()
         self.key = key
+        self.lang = lang
         self.setFixedHeight(135)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.m = None
@@ -127,16 +127,16 @@ class Tile(QWidget):
         w = self.width()
         box(p, 0, 0, w, 135, 13, "#263446")
         box(p, 1, 1, w - 2, 133, 12, "#141F2C")
-        text(p, 16, 10, w - 32, 21, NAMES[self.key], 13, FG, True)
-        text(p, w - 114, 10, 98, 21, "ZUŻYCIE", 10, SUB, True, True)
+        text(p, 16, 10, w - 32, 21, meter_names(self.lang)[self.key], 13, FG, True)
+        text(p, w - 114, 10, 98, 21, tr(self.lang, "tile_usage"), 10, SUB, True, True)
         m = self.m
         left = m.used if m and m.reset > self.now else None
         text(p, 14, 32, 115, 41, "—" if left is None else str(left) + "%", 31, self.color, True)
-        text(p, 106, 38, w - 122, 14, "RESET ZA", 9, SUB, True, True)
+        text(p, 106, 38, w - 122, 14, tr(self.lang, "tile_reset_in"), 9, SUB, True, True)
         text(p, 100, 54, w - 116, 19, countdown(m, self.now), 12, FG, True, True)
         bar(p, 16, 82, w - 32, 8, left, self.color)
         stamp = datetime.fromtimestamp(m.reset).strftime("%d.%m.%Y  ·  %H:%M") if m else "—"
-        text(p, 16, 100, w - 32, 23, "Reset   " + stamp, 11, SUB)
+        text(p, 16, 100, w - 32, 23, tr(self.lang, "tile_reset") + "   " + stamp, 11, SUB)
         p.end()
 
 
@@ -173,8 +173,9 @@ class Share(QStyledItemDelegate):
 
 
 class Stats(QWidget):
-    def __init__(self):
+    def __init__(self, lang="pl"):
         super().__init__()
+        self.lang = lang
         self.setFixedHeight(58)
         self.values = []
 
@@ -182,12 +183,12 @@ class Stats(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w = self.width() / 4
-        for i, k in enumerate(("WYWOŁANIA", "WEJŚCIE + WYJŚCIE", "ODCZYT CACHE", "KOSZT W RAPORCIE")):
+        for i, key in enumerate(("stat_requests", "stat_tokens", "stat_cache", "stat_cost")):
             x = i * w
             if i:
                 box(p, x, 8, 1, 41, 0, TRACK)
             x += 13 if i else 0
-            text(p, x, 3, w - 16, 16, k, 10, SUB, True)
+            text(p, x, 3, w - 16, 16, tr(self.lang, key), 10, SUB, True)
             text(p, x, 22, w - 16, 29, self.values[i] if self.values else "—", 18, FG, True)
         p.end()
 
@@ -201,6 +202,7 @@ class Dashboard(QWidget):
         super().__init__()
         self.cfg = cfg
         self.demo = demo
+        self.lang = getattr(cfg, "language", "pl")
         self.tray_ok = False
         self.data = None
         self.meters = {}
@@ -224,19 +226,20 @@ class Dashboard(QWidget):
         brand.setObjectName("brand")
         head.addWidget(brand)
         head.addWidget(label("OpenCode Go", True))
-        self.badge = label("DEMO" if demo else "ŁĄCZENIE")
+        self.badge = label(state_label(self.lang, "DEMO" if demo else "CONNECTING"))
         head.addWidget(self.badge)
         head.addStretch()
-        self.refresh = button("Odśwież", self.want_refresh.emit)
+        self.refresh = button(tr(self.lang, "refresh"), self.want_refresh.emit)
         head.addWidget(self.refresh)
-        self.pin = button("Przypnij", self.toggle_pin)
+        self.pin = button(tr(self.lang, "pin"), self.toggle_pin)
         self.pin.setCheckable(True)
         self.pin.setChecked(cfg.top)
-        self.pin.setToolTip("Zachowaj to okno nad innymi")
+        self.pin.setToolTip(tr(self.lang, "pin_tip"))
         head.addWidget(self.pin)
-        head.addWidget(button("Ustawienia", self.want_settings.emit))
+        self.settings_btn = button(tr(self.lang, "settings"), self.want_settings.emit)
+        head.addWidget(self.settings_btn)
         cards = row(v, 12)
-        self.tiles = {k: Tile(k) for k in NAMES}
+        self.tiles = {k: Tile(k, self.lang) for k in METER_KEYS}
         for tile in self.tiles.values():
             cards.addWidget(tile, 1)
         self.note = label("", True)
@@ -245,25 +248,25 @@ class Dashboard(QWidget):
 
         # Filtry dotyczą raportu workspace; nigdy nie przeliczają wspólnych limitów.
         header = row(v)
-        title = label("Aktywność")
-        title.setObjectName("name")
-        header.addWidget(title)
+        self.activity_title = label(tr(self.lang, "activity"))
+        self.activity_title.setObjectName("name")
+        header.addWidget(self.activity_title)
         header.addStretch()
         self.accounts = QComboBox()
         self.accounts.setMinimumWidth(175)
         self.accounts.setMaximumWidth(289)
         self.period = QComboBox()
-        for d, name in [(1, "Dzisiaj · UTC"), (7, "7 dni"), (30, "30 dni"), (90, "90 dni")]:
-            self.period.addItem(name, d)
+        for d, key in PERIOD_ITEMS:
+            self.period.addItem(tr(self.lang, key), d)
         header.addWidget(self.accounts)
         header.addWidget(self.period)
         self.tabs = QTabBar()
         self.tabs.setExpanding(False)
         self.tabs.setDrawBase(False)
-        for name in TABS:
+        for name in tabs_for(self.lang):
             self.tabs.addTab(name)
         v.addWidget(self.tabs)
-        self.stats = Stats()
+        self.stats = Stats(self.lang)
         v.addWidget(self.stats)
         self.table = QTableWidget(0, 7)
         self.table.setShowGrid(False)
@@ -286,7 +289,8 @@ class Dashboard(QWidget):
         self.sync = label("", True)
         self.sync.setWordWrap(True)
         footer.addWidget(self.sync, 1)
-        footer.addWidget(button("Zakończ", self.want_exit.emit))
+        self.quit_btn = button(tr(self.lang, "quit"), self.want_exit.emit)
+        footer.addWidget(self.quit_btn)
         self.tabs.currentChanged.connect(self.tab_changed)
         self.accounts.currentIndexChanged.connect(self.render)
         self.period.currentIndexChanged.connect(self.render)
@@ -326,9 +330,9 @@ class Dashboard(QWidget):
         current = self.accounts.currentData()
         self.accounts.blockSignals(True)
         self.accounts.clear()
-        self.accounts.addItem("Wszystkie konta", "")
-        self.accounts.addItem("Wszystkie serwisowe", "service_account")
-        self.accounts.addItem("Wszystkie osobiste", "member")
+        self.accounts.addItem(tr(self.lang, "all_accounts"), "")
+        self.accounts.addItem(tr(self.lang, "all_service"), "service_account")
+        self.accounts.addItem(tr(self.lang, "all_personal"), "member")
         for uid, r in sorted(self.ids.items(), key=lambda i: i[1].who.lower()):
             self.accounts.addItem(account(r, self.cfg), uid)
         index = self.accounts.findData(current)
@@ -336,13 +340,34 @@ class Dashboard(QWidget):
         self.accounts.blockSignals(False)
         self.render()
 
+    def set_language(self, lang):
+        if lang == self.lang:
+            return
+        self.lang = lang
+        for tile in self.tiles.values():
+            tile.lang = lang
+            tile.update()
+        self.stats.lang = lang
+        self.stats.update()
+        self.refresh.setText(tr(lang, "refresh"))
+        self.pin.setText(tr(lang, "pin"))
+        self.pin.setToolTip(tr(lang, "pin_tip"))
+        self.settings_btn.setText(tr(lang, "settings"))
+        self.quit_btn.setText(tr(lang, "quit"))
+        self.activity_title.setText(tr(lang, "activity"))
+        for idx, (_, key) in enumerate(PERIOD_ITEMS):
+            self.period.setItemText(idx, tr(lang, key))
+        for idx, name in enumerate(tabs_for(lang)):
+            self.tabs.setTabText(idx, name)
+        self.set_rows(self.data)
+
     def tab_changed(self, *args):
         i = self.tabs.currentIndex()
         self.accounts.setEnabled(i not in (1, 2, 6))
         self.accounts.setVisible(i not in (1, 2, 6))
         self.period.setVisible(i != 6)
         self.stats.setVisible(i != 6)
-        self.help.setText(HELP[i])
+        self.help.setText(tr(self.lang, f"help_{i}"))
         self.render(reset=True)
 
     def drill(self, n, col):
@@ -367,10 +392,12 @@ class Dashboard(QWidget):
             if i == 6:
                 self.show_rates()
                 return
+            lang = self.lang
             t.setColumnCount(7)
             t.setHorizontalHeaderLabels([
-                ("Konto" if i in (1, 2) else "Dzień UTC" if i == 5 else "Model"),
-                "Wywołania", "Wejście", "Wyjście", "Cache R", "USD", "Udział",
+                (tr(lang, "col_account") if i in (1, 2) else tr(lang, "col_day") if i == 5 else tr(lang, "col_model")),
+                tr(lang, "col_requests"), tr(lang, "col_input"), tr(lang, "col_output"),
+                "Cache R", "USD", tr(lang, "col_share"),
             ])
             header.setSectionResizeMode(QHeaderView.Interactive)
             header.setSectionResizeMode(0, QHeaderView.Stretch)
@@ -389,7 +416,8 @@ class Dashboard(QWidget):
                 data = [r for r in data if r.usd > 0]
             s = total(data)
             self.stats.values = [] if self.data is None else [
-                number(s.calls), compact(s.tin + s.tout), compact(s.read), money(s.usd) + " USD"
+                number(s.calls, lang), compact(s.tin + s.tout, lang),
+                compact(s.read, lang), money(s.usd, lang) + " USD"
             ]
             self.stats.update()
             chunks = group(data, "uid" if i in (1, 2) else "day" if i == 5 else "model")
@@ -408,19 +436,23 @@ class Dashboard(QWidget):
                 first.setData(Qt.UserRole, key)
                 t.setItem(n, 0, first)
                 for col, val in enumerate((z.calls, z.tin, z.tout, z.read, z.usd), 1):
-                    title = number(val) if col != 5 else (money(val) if val else "0,00")
-                    hint = ("Zapis cache: " + number(z.write)) if col == 4 else title
+                    title = number(val, lang) if col != 5 else (
+                        money(val, lang) if val else ("0.00" if lang == "en" else "0,00")
+                    )
+                    hint = (tr(lang, "cache_write") + number(z.write, lang)) if col == 4 else title
                     t.setItem(n, col, Item(title, val, hint))
                 frac = z.calls * 100 / max(1, s.calls)
-                item = Item(f"{frac:.1f}%".replace(".", ","), frac)
+                sep = "." if lang == "en" else ","
+                item = Item(f"{frac:.1f}%".replace(".", sep), frac)
                 item.setData(Qt.UserRole, frac)
                 t.setItem(n, 6, item)
             if not chunks:
                 self.help.setText(
-                    ("Brak raportu kont. " if self.data is None else "Brak wywołań w tym filtrze. ") + HELP[i]
+                    (tr(lang, "no_report") if self.data is None else tr(lang, "no_filter"))
+                    + tr(lang, f"help_{i}")
                 )
             else:
-                self.help.setText(HELP[i])
+                self.help.setText(tr(lang, f"help_{i}"))
             t.setSortingEnabled(True)
             t.sortItems(
                 (0 if i == 5 else 5 if i == 4 else 1) if reset or oldcol < 0 else oldcol,
@@ -444,29 +476,34 @@ class Dashboard(QWidget):
             self.table.setColumnWidth(col, width)
 
     def show_rates(self):
+        lang = self.lang
         t = self.table
         t.setColumnCount(4)
-        t.setHorizontalHeaderLabels(["Limit Go", "Zużycie", "Tempo • pp/h", "Przy obecnym tempie"])
+        t.setHorizontalHeaderLabels([
+            tr(lang, "forecast_limit"), tr(lang, "forecast_usage"),
+            tr(lang, "forecast_rate"), tr(lang, "forecast_at"),
+        ])
         t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         t.setRowCount(3)
-        for i, (k, name) in enumerate(NAMES.items()):
+        for i, (k, name) in enumerate(meter_names(lang).items()):
             m = self.meters.get(k)
             rate = self.rates.get(k)
-            msg = "Zbieram próbki…"
+            msg = tr(lang, "collecting")
             left = "—"
             speed = "—"
             if not m or m.reset <= self.now:
-                msg = "Brak odczytu"
+                msg = tr(lang, "no_reading")
             else:
                 left = str(m.used) + "%"
                 if not m.left:
-                    msg = "Limit osiągnięty"
+                    msg = tr(lang, "limit_reached")
                 elif rate is not None:
-                    speed = f"{rate:.2f}".replace(".", ",")
+                    sep = "." if lang == "en" else ","
+                    speed = f"{rate:.2f}".replace(".", sep)
                     if rate <= 0:
-                        msg = "Bez wzrostu"
+                        msg = tr(lang, "no_growth")
                     else:
                         sec = m.left / rate * 3600
-                        msg = "Najpierw reset" if sec >= m.reset - self.now else "Wyczerpanie za " + clock(sec)
+                        msg = tr(lang, "reset_first") if sec >= m.reset - self.now else tr(lang, "exhausted_in") + clock(sec)
             for j, value in enumerate((name, left, speed, msg)):
                 t.setItem(i, j, Item(value, value, value, False))

@@ -8,8 +8,8 @@ from PyQt5.QtGui import (
     QPen,
 )
 
-from .constants import NAMES
 from .format import clock, compact, number, usd
+from .i18n import meter_names, state_label, tr
 
 INK = "#101722"
 FG = "#F1F6FC"
@@ -136,7 +136,9 @@ def desk_height(cfg):
 
 
 def desk_image(cfg, meters, now, stats, status, last, scale=None):
-    """Rysunek widgetu pulpitu: limity, stan hajsu (saldo), wydatki z konta (dziś + 7/30 dni), wywołania, modele."""
+    """Rysunek widgetu pulpitu: limity, saldo konta, wydatki (dziś + 7/30 dni), wywołania, modele."""
+    lang = getattr(cfg, "language", "pl")
+    names = meter_names(lang)
     width, height = 336, desk_height(cfg)
     img = canvas(width, height, scale or cfg.scale)
     p = QPainter(img)
@@ -157,15 +159,15 @@ def desk_image(cfg, meters, now, stats, status, last, scale=None):
 
     mark(p, 20, 19, 32, cfg.green)
     label(62, 16, 155, 23, "OpenCode Go", 16, ink, True)
-    label(62, 37, 173, 16, "Zużycie puli", 11, sub)
+    label(62, 37, 173, 16, tr(lang, "pool_usage"), 11, sub)
     statecol = cfg.green if status == "ONLINE" else cfg.yellow if status == "DEMO" else cfg.orange
     pill = QColor(statecol)
     pill.setAlpha(23)
     box(p, 230, 22, 85, 25, 11, pill)
     box(p, 239, 32, 5, 5, 2.5, statecol)
-    text(p, 247, 22, 64, 25, status, 10, statecol, True, center=True)
+    text(p, 247, 22, 64, 25, state_label(lang, status), 10, statecol, True, center=True)
 
-    for i, (key, name) in enumerate(NAMES.items()):
+    for i, (key, name) in enumerate(names.items()):
         y = 67 + 55 * i
         meter = meters.get(key)
         used = meter.used if meter and meter.reset > now else None
@@ -176,7 +178,7 @@ def desk_image(cfg, meters, now, stats, status, last, scale=None):
               17, color, True, True)
         bar(p, 21, y + 31, 294, 7, used, color)
 
-    # Karta stanu hajsu: saldo konta z Console oraz faktyczne obciążenia z lokalnej bazy
+    # Karta salda konta: dostępne środki z Console oraz faktyczne obciążenia z lokalnej bazy
     # (dziś/7/30 dni) i mini wykres 7 dni z pulsującym słupkiem.
     gold = cfg.yellow
     card = QLinearGradient(21, 226, 315, 360)
@@ -186,7 +188,7 @@ def desk_image(cfg, meters, now, stats, status, last, scale=None):
     p.setPen(QPen(QColor(255, 255, 255, 26), 1))
     p.setBrush(Qt.NoBrush)
     p.drawRoundedRect(QRectF(21.5, 226.5, 293, 133), 14, 14)
-    label(35, 233, 160, 14, "STAN HAJSU", 9, sub, True)
+    label(35, 233, 160, 14, tr(lang, "account_balance"), 9, sub, True)
     actual = stats.get("actual") if stats else None
     balance = stats.get("balance") if stats else None
     available = balance.get("available") if isinstance(balance, dict) else None
@@ -206,7 +208,7 @@ def desk_image(cfg, meters, now, stats, status, last, scale=None):
             else:
                 delta_txt, delta_col = "= 0%", sub
         elif today_spend > 0:
-            delta_txt, delta_col = "▲ NOWE", cfg.orange
+            delta_txt, delta_col = f"▲ {tr(lang, 'delta_new')}", cfg.orange
         else:
             delta_txt, delta_col = "= 0%", sub
         dpill = QColor(delta_col)
@@ -224,14 +226,14 @@ def desk_image(cfg, meters, now, stats, status, last, scale=None):
     p.setBrush(Qt.NoBrush)
     p.drawEllipse(QRectF(cx - cr + 3, cy - cr + 3, (cr - 3) * 2, (cr - 3) * 2))
     text(p, cx - cr, cy - cr, cr * 2, cr * 2, "$", 14, gold, True, center=True, family=cfg.font)
-    balance_txt = "$" + usd(available) if available is not None else "—"
-    label(68, 248, 109, 32, balance_txt, 25, gold, True)
-    label(184, 247, 42, 11, "DZIŚ", 8, sub, True)
-    label(184, 258, 42, 17, "$" + usd(today_spend, 2) if today_spend is not None else "—", 11, ink, True)
-    label(226, 247, 42, 11, "7 DNI", 8, sub, True)
-    label(226, 258, 42, 17, "$" + usd(week_spend, 2) if week_spend is not None else "—", 11, ink, True)
-    label(268, 247, 42, 11, "30 DNI", 8, sub, True)
-    label(268, 258, 42, 17, "$" + usd(month_spend, 2) if month_spend is not None else "—", 11, ink, True)
+    balance_txt = "$" + usd(available, lang=lang) if available is not None else "—"
+    label(68, 248, 102, 32, balance_txt, 25, gold, True)
+    label(172, 247, 46, 11, tr(lang, "today"), 8, sub, True)
+    label(172, 258, 46, 17, "$" + usd(today_spend, 2, lang) if today_spend is not None else "—", 10, ink, True)
+    label(217, 247, 45, 11, tr(lang, "days_7"), 8, sub, True)
+    label(217, 258, 45, 17, "$" + usd(week_spend, 2, lang) if week_spend is not None else "—", 10, ink, True)
+    label(262, 247, 46, 11, tr(lang, "days_30"), 8, sub, True)
+    label(262, 258, 46, 17, "$" + usd(month_spend, 2, lang) if month_spend is not None else "—", 10, ink, True)
     series = list(actual.get("series") or []) if actual else []
     day_labels = list(actual.get("labels") or []) if actual else []
     max_spend = max((float(v) for v in series), default=0.0)
@@ -262,36 +264,37 @@ def desk_image(cfg, meters, now, stats, status, last, scale=None):
             text(p, lx, 323, 38, 11, day_labels[i], 8, gold if i == 6 else sub,
                  i == 6, center=True, family=cfg.font)
     box(p, 21, 370, 294, 1, 0, TRACK)
-    label(21, 380, 209, 18, "WYWOŁANIA", 10, sub, True)
-    label(220, 380, 95, 18, "DZIŚ · UTC", 10, sub, True, True)
+    label(21, 380, 209, 18, tr(lang, "requests"), 10, sub, True)
+    label(220, 380, 95, 18, tr(lang, "today_utc"), 10, sub, True, True)
     for i, (name, key, color) in enumerate((
-        ("Agenci API", "api", cfg.green),
-        ("Osobiste", "member", BLUE),
-        ("Tokeny", "tokens", ink),
+        (tr(lang, "label_api_agents"), "api", cfg.green),
+        (tr(lang, "label_personal"), "member", BLUE),
+        (tr(lang, "label_tokens"), "tokens", ink),
     )):
         x = 21 + 101 * i
         label(x, 408, 95, 18, name, 11, sub)
-        label(x, 426, 95, 24, compact(stats[key]) if stats else "—", 15, color, True)
+        label(x, 426, 95, 24, compact(stats[key], lang) if stats else "—", 15, color, True)
 
     y = 460
     if cfg.count:
         box(p, 21, y, 294, 1, 0, TRACK)
-        title = "OBSERWOWANE" if cfg.watch else "NAJCZĘŚCIEJ UŻYWANE"
+        title = tr(lang, "watched") if cfg.watch else tr(lang, "most_used")
         label(21, y + 9, 225, 20, title, 10, sub, True)
-        label(244, y + 9, 71, 20, "LICZBA", 10, sub, True, True)
+        label(244, y + 9, 71, 20, tr(lang, "col_count"), 10, sub, True, True)
         y += 34
         entries = stats["models"] if stats else {}
-        names = cfg.watch or tuple(entries)
+        model_names = cfg.watch or tuple(entries)
         for i in range(cfg.count):
-            if i < len(names) and stats:
-                name = names[i]
+            if i < len(model_names) and stats:
+                name = model_names[i]
                 label(21, y, 214, 21, name, 12)
-                label(235, y, 80, 21, number(entries.get(name, 0)), 12, ink, True, True)
+                label(235, y, 80, 21, number(entries.get(name, 0), lang), 12, ink, True, True)
             elif i == 0:
-                label(21, y, 290, 21, "Brak wywołań" if stats else "Brak raportu kont", 12, sub)
+                label(21, y, 290, 21,
+                      tr(lang, "no_calls") if stats else tr(lang, "no_report_short"), 12, sub)
             y += 27
     box(p, 21, y + 3, 294, 1, 0, TRACK)
-    label(21, y + 13, 172, 20, "Odczyt limitów", 11, sub)
+    label(21, y + 13, 172, 20, tr(lang, "limits_read"), 11, sub)
     label(197, y + 13, 118, 20,
           datetime.fromtimestamp(last).strftime("%H:%M:%S") if last else "—", 11, sub, True, True)
     p.end()

@@ -10,7 +10,8 @@ conky.config = {
     own_window_type = '@KIND@',
     own_window_title = 'Go Meter',
     own_window_class = 'GoMeterConky',
-    own_window_hints = 'undecorated,below,sticky,skip_taskbar,skip_pager',
+    own_window_hints = '@HINTS@',
+    @XINERAMA@
     own_window_transparent = @TRANSPARENT@,
     own_window_argb_visual = @TRANSPARENT@,
     own_window_argb_value = @ALPHA@,
@@ -23,8 +24,6 @@ conky.config = {
     border_inner_margin = 0, border_outer_margin = 0, border_width = 0,
     draw_borders = false, draw_outline = false, draw_shades = false,
     imlib_cache_size = 0,
-    -- Dla drugiego monitora X11 można odkomentować poniższą opcję:
-    -- xinerama_head = 1,
 }
 -- Opcja -n wyłącza podręczną kopię obrazu. Licznik jest zawsze aktualny.
 conky.text = '${image ' .. os.getenv('GO_METER_PNG') .. ' -p 0,0 -n}'

@@ -11,30 +11,38 @@ def clock(seconds):
     return (f"{d}d " if d else "") + f"{h:02}:{m:02}:{s:02}"
 
 
-def number(n):
-    """Liczba całkowita z separatorem tysięcy jako spacją."""
+def number(n, lang="pl"):
+    """Liczba całkowita z separatorem tysięcy (PL: spacja, EN: przecinek)."""
+    if lang == "en":
+        return f"{int(n):,}"
     return f"{int(n):,}".replace(",", " ")
 
 
-def compact(n):
-    """Skrót dla dużych liczb w UI: mln / tys. z polskim separatorem."""
+def compact(n, lang="pl"):
+    """Skrót dla dużych liczb w UI: mln / M, tys. / k."""
     if n >= 1_000_000:
+        if lang == "en":
+            return f"{n / 1_000_000:.2f}M"
         return f"{n / 1_000_000:.2f}".replace(".", ",") + " mln"
     if n >= 10000:
+        if lang == "en":
+            return f"{n / 1000:.1f}k"
         return f"{n / 1000:.1f}".replace(".", ",") + " tys."
-    return number(n)
+    return number(n, lang)
 
 
-def money(value):
+def money(value, lang="pl"):
     """Koszt raportowany przez Console (USD) bez zbędnych zer."""
     if not isinstance(value, Decimal):
         value = Decimal(str(value))
     s = f"{value:.8f}".rstrip("0").rstrip(".")
+    if lang == "en":
+        return f"{value:.2f}" if len(s.partition(".")[2]) < 2 else s
     return (f"{value:.2f}" if len(s.partition(".")[2]) < 2 else s).replace(".", ",")
 
 
-def usd(value, digits=None):
-    """Kwota USD do widgetu: $0,84 / $26,31, z polskim separatorem."""
+def usd(value, digits=None, lang="pl"):
+    """Kwota USD do widgetu: $0,84 / $26,31 (PL) albo $0.84 / $26.31 (EN)."""
     if value is None:
         return "—"
     if not isinstance(value, Decimal):
@@ -50,4 +58,6 @@ def usd(value, digits=None):
         else:
             digits = 6
     q = value.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
+    if lang == "en":
+        return f"{q:,.{digits}f}"
     return f"{q:,.{digits}f}".replace(",", " ").replace(".", ",")

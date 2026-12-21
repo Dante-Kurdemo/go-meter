@@ -2,7 +2,7 @@
 from datetime import timezone
 
 APP_NAME = "Go Meter"
-VERSION = "1.5.0-kai"
+VERSION = "1.6.0-kai"
 
 # Nazwy trzech okien limitów. Kolejność ma znaczenie na kartach i wykresach.
 NAMES = {"rolling": "5 godzin", "weekly": "Tydzień", "monthly": "Miesiąc"}

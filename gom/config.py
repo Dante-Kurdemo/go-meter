@@ -24,6 +24,8 @@ class Settings:
     alerts: tuple = (0, 10, 25)
     show: bool = True
     top: bool = False
+    language: str = "pl"
+    show_only_main_screen: bool = True
     mask: bool = True
     tray: bool = True
     sign: bool = True
@@ -120,6 +122,9 @@ class Settings:
             from .constants import IMAGES
             media = IMAGES + parts(opt("models", "extra_media", "")) + pins
             watch = parts(opt("models", "watch", ""))
+            language = opt("monitor", "language", "pl").lower()
+            if language not in ("pl", "en"):
+                raise SettingsError("monitor.language: pl, en")
         except ValueError as exc:
             if isinstance(exc, SettingsError):
                 raise
@@ -134,6 +139,8 @@ class Settings:
             alerts=alerts,
             show=yes("monitor", "show_on_start"),
             top=yes("monitor", "topmost", False),
+            language=language,
+            show_only_main_screen=yes("desktop", "show_only_main_screen", True),
             mask=yes("monitor", "hide_emails"),
             tray=yes("tray", "enabled"),
             sign=yes("tray", "percent_sign"),

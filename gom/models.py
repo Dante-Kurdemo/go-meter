@@ -151,8 +151,8 @@ def desk_stats(rows, actual=None, balance=None):
 
     actual to opcjonalny slownik z gom.billing.actual_spend_stats() z faktycznymi
     obciazeniami konta (poza limitem Go); trafia do stats["actual"].
-    balance to opcjonalny slownik z gom.api.decode_billing() ze stanem hajsu
-    (saldo konta); trafia do stats["balance"].
+    balance to opcjonalny slownik z gom.api.decode_billing() z saldem konta;
+    trafia do stats["balance"].
     """
     if rows is None:
         return None

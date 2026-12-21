@@ -9,6 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .constants import API_HOST, BILLING, EXPORT, GO, NAMES, VERSION
+from .i18n import tr
 from .models import Meter, Row, decode_meter_left
 
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
@@ -70,13 +71,13 @@ MICROCENTS_PER_USD = Decimal("100000000")
 def _microcents_usd(value):
     """Zamień mikrocenty z API Console (dolary x 1e8) na Decimal USD."""
     if isinstance(value, bool):
-        raise ValueError("Niepoprawny stan hajsu")
+        raise ValueError("Niepoprawne saldo")
     try:
         amount = Decimal(str(value))
     except (InvalidOperation, TypeError):
-        raise ValueError("Niepoprawny stan hajsu") from None
+        raise ValueError("Niepoprawne saldo") from None
     if not amount.is_finite() or amount < 0:
-        raise ValueError("Niepoprawny stan hajsu")
+        raise ValueError("Niepoprawne saldo")
     return amount / MICROCENTS_PER_USD
 
 
@@ -87,7 +88,7 @@ def decode_billing(data):
     except (TypeError, json.JSONDecodeError) as exc:
         raise ValueError("Niepoprawny JSON salda") from exc
     if not isinstance(payload, dict):
-        raise ValueError("Niepoprawny stan hajsu")
+        raise ValueError("Niepoprawne saldo")
     balance = None
     available = None
     if payload.get("balanceMicroCents") is not None:
@@ -192,20 +193,16 @@ def download(path, token, timeout=20, max_bytes=MAX_RESPONSE_BYTES):
     return payload.decode("utf-8-sig")
 
 
-def safe_error(err, go):
+def safe_error(err, go, lang="pl", balance=False):
     """Komunikat błędu bez treści HTTP, która może zawierać dane konta."""
     if isinstance(err, HTTPError):
-        if go:
-            return {
-                401: "401 · sprawdź klucz",
-                403: "403 · brak dostępu do Go",
-                429: "429 · zbyt wiele odczytów",
-            }.get(err.code, f"HTTP {err.code}")
-        return {
-            401: "401 · sprawdź klucz",
-            403: "403 · potrzebne Usage → Read i konto uprawnione do eksportu",
-            429: "429 · zbyt wiele odczytów",
-        }.get(err.code, f"HTTP {err.code}")
+        if err.code == 401:
+            return tr(lang, "err_401")
+        if err.code == 403:
+            return tr(lang, "err_403_balance" if balance else "err_403_go" if go else "err_403_report")
+        if err.code == 429:
+            return tr(lang, "err_429")
+        return f"HTTP {err.code}"
     if isinstance(err, (URLError, TimeoutError, OSError)):
-        return "brak połączenia z OpenCode"
-    return "nieoczekiwany format odpowiedzi"
+        return tr(lang, "err_conn")
+    return tr(lang, "err_format")
