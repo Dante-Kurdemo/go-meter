@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Optional
 
 from .constants import UTC
 
@@ -23,14 +24,15 @@ class Usage:
     cached: int = 0
     cache_write: int = 0
     reasoning: int = 0
-    usd: Decimal = Decimal(0)
+    usd: Optional[Decimal] = None
 
     def __post_init__(self):
         for name in ("calls", "tin", "tout", "cached", "cache_write", "reasoning"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"Usage.{name}: wymagana nieujemna liczba całkowita")
-        if not isinstance(self.usd, Decimal) or not self.usd.is_finite() or self.usd < 0:
+        if self.usd is not None and (
+                not isinstance(self.usd, Decimal) or not self.usd.is_finite() or self.usd < 0):
             raise ValueError("Usage.usd: wymagana nieujemna kwota skończona")
         if not isinstance(self.day, date):
             raise ValueError("Usage.day: wymagana data")
@@ -52,7 +54,7 @@ class Totals:
     cached: int = 0
     cache_write: int = 0
     reasoning: int = 0
-    usd: Decimal = Decimal(0)
+    usd: Optional[Decimal] = Decimal(0)
 
     def add(self, row):
         self.calls += row.calls
@@ -61,7 +63,10 @@ class Totals:
         self.cached += row.cached
         self.cache_write += row.cache_write
         self.reasoning += row.reasoning
-        self.usd += row.usd
+        if row.usd is None or self.usd is None:
+            self.usd = None
+        else:
+            self.usd += row.usd
         return self
 
     @property
@@ -98,6 +103,7 @@ def desk_stats(rows, summary=None, ref=None):
     summary to słownik adaptera (saldo, limity, koszty dziś/miesiąc).
     """
     ref = ref or today()
+    rows_known = rows is not None
     rows = list(rows or [])
     summary = summary if isinstance(summary, dict) else {}
     data_today = within(rows, 1, ref)
@@ -107,8 +113,9 @@ def desk_stats(rows, summary=None, ref=None):
 
     by_day = {}
     tokens_by_day = {}
-    for row in rows:
-        by_day[row.day] = by_day.get(row.day, Decimal(0)) + row.usd
+    for row in data_week:
+        if row.usd is not None:
+            by_day[row.day] = by_day.get(row.day, Decimal(0)) + row.usd
         tokens_by_day[row.day] = tokens_by_day.get(row.day, 0) + row.tokens
     series, token_series, labels = [], [], []
     for offset in range(6, -1, -1):
@@ -119,18 +126,16 @@ def desk_stats(rows, summary=None, ref=None):
     prev_day = ref - timedelta(days=1)
     prev = by_day.get(prev_day, Decimal(0))
 
-    today_usd = t_today.usd
-    month_usd = t_month.usd
-    if summary.get("today_cost") is not None:
-        today_usd = summary["today_cost"]
-    if summary.get("month_cost") is not None:
-        month_usd = summary["month_cost"]
-    week_usd = t_week.usd
-    use_cost = (
-        any(r.usd > 0 for r in rows)
-        or bool(summary.get("today_cost") and summary.get("today_cost") > 0)
-        or bool(summary.get("month_cost") and summary.get("month_cost") > 0)
-    )
+    # Keep one unit across the chart and its three totals. A missing cost
+    # makes the sum unknown, while an explicitly recorded zero is valid.
+    if rows_known:
+        today_usd, week_usd, month_usd = t_today.usd, t_week.usd, t_month.usd
+        use_cost = month_usd is not None and (
+            bool(data_month) or summary.get("today_cost") == 0)
+    else:
+        today_usd = summary.get("today_cost")
+        prev = week_usd = month_usd = None
+        use_cost = today_usd is not None
     models_week = {name: z.calls for name, z in group(data_week, "model")}
     models_today = {name: z.calls for name, z in group(data_today, "model")}
     balance = summary.get("balance")
@@ -151,6 +156,7 @@ def desk_stats(rows, summary=None, ref=None):
         "prev": prev,
         "week": week_usd,
         "month": month_usd,
+        "calendar_month_cost": summary.get("month_cost"),
         "series": series,
         "token_series": token_series,
         "labels": labels,
@@ -160,6 +166,8 @@ def desk_stats(rows, summary=None, ref=None):
         "spend_limit": summary.get("spend_limit"),
         "prices": dict(summary.get("prices") or {}),
         "prices_source": str(summary.get("prices_source") or ""),
+        "partial": bool(summary.get("partial")),
+        "rows_known": rows_known,
     }
 
 
@@ -169,10 +177,6 @@ def price_for(prices, model):
         return None
     name = str(model or "")
     entry = prices.get(name)
-    if isinstance(entry, dict):
-        return entry
-    base = name.split(":", 1)[0]
-    entry = prices.get(base)
     if isinstance(entry, dict):
         return entry
     return None
