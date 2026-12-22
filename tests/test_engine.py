@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from urllib.error import HTTPError
+from unittest.mock import patch
 
 from gom import opencode, paths
 from gom.api import (
@@ -19,14 +20,15 @@ from gom.api import (
 from gom.app import display_name, sample_data
 from gom.config import Settings, SettingsError, edit_value, load_config
 from gom.constants import UTC
+from gom.i18n import requests_phrase
 from gom.format import compact, number, price, price_short, usd
 from gom.models import Usage, desk_stats, group, price_for, total, within
-
 
 class SettingsTests(unittest.TestCase):
     def raw_default(self):
         return (paths.APP_DIR / "settings.ini").read_text(encoding="utf-8")
 
+    @patch.dict(os.environ, {"LANG": "pl_PL.UTF-8", "LC_ALL": "", "LC_MESSAGES": ""})
     def test_defaults(self):
         cfg = Settings.from_text(self.raw_default())
         self.assertEqual(cfg.interval, 60)
@@ -35,21 +37,33 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(cfg.scale, 1.0)
         self.assertEqual(cfg.count, 3)
         self.assertTrue(cfg.show_only_main_screen)
+        self.assertFalse(cfg.compact)
         self.assertEqual(cfg.levels, (75, 90))
 
     def test_provider_language_and_main_screen(self):
         base = self.raw_default()
         explicit = Settings.from_text(base.replace("# provider = auto", "provider = getvibe"))
         self.assertEqual(explicit.provider, "getvibe")
-        en = Settings.from_text(base.replace("# language = pl", "language = en"))
+        en = Settings.from_text(base.replace("# language = auto", "language = en"))
         self.assertEqual(en.language, "en")
         off = Settings.from_text(base.replace("# show_only_main_screen = yes", "show_only_main_screen = no"))
         self.assertFalse(off.show_only_main_screen)
         for bad in ("de", "zly provider", "a" * 100):
             with self.assertRaises(SettingsError):
-                Settings.from_text(base.replace("# language = pl", "language = " + bad))
+                Settings.from_text(base.replace("# language = auto", "language = " + bad))
         with self.assertRaises(SettingsError):
             Settings.from_text(base.replace("# provider = auto", "provider = zly provider"))
+
+    def test_language_auto_and_compact(self):
+        base = self.raw_default()
+        with patch.dict(os.environ, {"LANG": "en_US.UTF-8", "LC_ALL": "", "LC_MESSAGES": ""}):
+            cfg = Settings.from_text(base)
+            self.assertEqual(cfg.language, "en")
+        with patch.dict(os.environ, {"LANG": "pl_PL.UTF-8", "LC_ALL": "", "LC_MESSAGES": ""}):
+            cfg = Settings.from_text(base)
+            self.assertEqual(cfg.language, "pl")
+        compact = Settings.from_text(base.replace("# compact = no", "compact = yes"))
+        self.assertTrue(compact.compact)
 
     def test_colors_and_invalid(self):
         cfg = Settings.from_text(self.raw_default())
@@ -83,6 +97,7 @@ class SettingsTests(unittest.TestCase):
             messages = []
             raw, cfg = load_config(demo=False, settings_path=settings, warn=messages.append)
             self.assertEqual(cfg.interval, 60)
+            self.assertEqual(cfg.network, "off")
             self.assertTrue(messages)
 
 
@@ -102,19 +117,13 @@ class OpenCodeTests(unittest.TestCase):
         self.assertEqual(pid, "getvibe")
         self.assertEqual(model, "deepseek-v4.1-flash-1214-fast")
         self.assertEqual(full, cfg["model"])
-        old = os.environ.get("TEST_GETVIBE_KEY")
-        os.environ["TEST_GETVIBE_KEY"] = ""
-        try:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(paths, "KEYS_DIR", Path(tmp)), \
+                patch.dict(os.environ, {"TEST_GETVIBE_KEY": "", "GETVIBE_API_KEY": ""}):
             provs = opencode.providers(cfg)
             self.assertEqual(provs["getvibe"]["api_key"], "")
             self.assertEqual(provs["getvibe"]["base_url"], "https://getvibeapi.com/v1")
             self.assertEqual(provs["moj"]["api_key"], "")
             self.assertEqual(opencode.provider_key("getvibe", provs["getvibe"]), "")
-        finally:
-            if old is None:
-                os.environ.pop("TEST_GETVIBE_KEY", None)
-            else:
-                os.environ["TEST_GETVIBE_KEY"] = old
 
     def test_load_config_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -140,12 +149,14 @@ class OpenCodeTests(unittest.TestCase):
             add(ref, "getvibe", "m1", tok)
             add(ref, "getvibe", "m1", tok)
             add(ref, "openai", "gpt", {"input": 10, "output": 2})
+            add(ref, "another", "latest", tok, hour=22)
             add(ref - timedelta(days=1), "getvibe", "m1", tok, cost=0.5)
             add(ref, "getvibe", "m1", None)
             add(ref, "getvibe", "m1", tok, typ="user")
             add(ref - timedelta(days=40), "getvibe", "old", tok)
             con.commit()
             con.close()
+            self.assertEqual(opencode.local_usage(db, ref=ref)[-1].provider, "another")
             rows = opencode.local_usage(db, ref=ref, days=30, provider="getvibe")
             self.assertEqual(len(rows), 2)
             today_rows = [r for r in rows if r.day == ref]
@@ -285,7 +296,9 @@ class ApiDecodeTests(unittest.TestCase):
     def test_price_lookup_and_format(self):
         prices = {"m1": {"input": Decimal("0.0185"), "output": Decimal("0.0629")}}
         self.assertIs(price_for(prices, "m1"), prices["m1"])
-        self.assertIs(price_for(prices, "m1:variant"), prices["m1"])
+        self.assertIsNone(price_for(prices, "m1:variant"))
+        prices["m1:variant"] = {"input": Decimal("0"), "output": Decimal("0")}
+        self.assertIs(price_for(prices, "m1:variant"), prices["m1:variant"])
         self.assertIsNone(price_for(prices, "other"))
         self.assertIsNone(price_for({}, "m1"))
         self.assertEqual(price_short(Decimal("0.0185"), "en"), "$0.0185")
@@ -300,9 +313,13 @@ class ApiDecodeTests(unittest.TestCase):
         self.assertEqual(provider_kind("opencode-go", {}), "opencode-go")
         self.assertEqual(provider_kind("openrouter", {}), "openrouter")
         self.assertEqual(provider_kind("moj", {"base_url": "https://api.example.com/v1"}), "generic")
+        self.assertEqual(provider_kind("x", {"base_url": "https://evilgetvibeapi.com/v1"}), "generic")
+        self.assertEqual(provider_kind("x", {"base_url": "https://evilopencode.ai/v1"}), "generic")
+        self.assertEqual(provider_kind("x", {"base_url": "https://evilopenrouter.ai/v1"}), "generic")
+        self.assertEqual(provider_kind("x", {"base_url": "https://api.getvibeapi.com/v1"}), "getvibe")
         err = HTTPError("https://x", 402, "no", {}, None)
         self.assertIn("402", safe_error(err, lang="pl"))
-        self.assertTrue(issubclass(NoRedirect, object))
+        self.assertIsNone(NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.test/"))
 
 
 class ModelsTests(unittest.TestCase):
@@ -329,12 +346,43 @@ class ModelsTests(unittest.TestCase):
         self.assertEqual(stats["balance"], Decimal("4.94"))
         self.assertEqual(len(stats["labels"]), 7)
 
-        no_cost = [Usage(ref, "p", "m", 1, 1000, 0, 0, 0, 0, Decimal(0))]
+        no_cost = [Usage(ref, "p", "m", 1, 1000)]
         st = desk_stats(no_cost, {}, ref)
         self.assertFalse(st["use_cost"])
         self.assertIsNone(st["balance"])
         self.assertEqual(st["tokens_today"], 1000)
         self.assertEqual(st["limits"], [])
+        free = Usage(ref, "p", "free", calls=1, usd=Decimal(0))
+        self.assertTrue(desk_stats([free], {}, ref)["use_cost"])
+        self.assertFalse(desk_stats([free] + no_cost, {}, ref)["use_cost"])
+        self.assertIsNone(total([free] + no_cost).usd)
+
+    def test_cost_known_zero_and_rows_win_over_calendar_summary(self):
+        ref = date(2026, 12, 22)
+        zero = desk_stats([], {"today_cost": Decimal("0"), "month_cost": Decimal("0")}, ref)
+        self.assertTrue(zero["use_cost"])
+        self.assertEqual(zero["today"], Decimal("0"))
+        self.assertEqual(zero["month"], Decimal("0"))
+        rows = [Usage(ref, "p", "m", 1, 100, 10, 0, 0, 0, Decimal("0.10"))]
+        mixed = desk_stats(rows, {"today_cost": Decimal("9"), "month_cost": Decimal("99")}, ref)
+        self.assertEqual(mixed["today"], Decimal("0.10"))
+        self.assertEqual(mixed["month"], Decimal("0.10"))
+        fallback = desk_stats(None, {"today_cost": Decimal("9"), "month_cost": Decimal("99")}, ref)
+        self.assertEqual(fallback["today"], Decimal("9"))
+        self.assertIsNone(fallback["month"])
+        self.assertIsNone(fallback["week"])
+        self.assertEqual(fallback["calendar_month_cost"], Decimal("99"))
+        partial = desk_stats([], {"partial": True}, ref)
+        self.assertTrue(partial["partial"])
+
+    def test_requests_phrase(self):
+        self.assertEqual(requests_phrase("pl", 0), "0 wywołań")
+        self.assertEqual(requests_phrase("pl", 1), "1 wywołanie")
+        self.assertEqual(requests_phrase("pl", 2), "2 wywołania")
+        self.assertEqual(requests_phrase("pl", 12), "12 wywołań")
+        self.assertEqual(requests_phrase("pl", 22), "22 wywołania")
+        self.assertEqual(requests_phrase("en", 1), "1 request")
+        self.assertEqual(requests_phrase("en", 2), "2 requests")
 
     def test_group_within_total_and_sample(self):
         ref = date(2026, 12, 22)

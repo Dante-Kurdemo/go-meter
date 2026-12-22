@@ -1,4 +1,5 @@
 """Testy renderowania (offscreen), widgetu i integracji UI."""
+import sys
 import tempfile
 import time
 import unittest
@@ -15,14 +16,13 @@ from gom.models import desk_stats
 from gom.render import desk_height, desk_image, png, tray_image
 from gom.ui import Dashboard, theme
 
-
 class RenderAndUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
         theme(cls.app)
         cls.raw = (paths.APP_DIR / "settings.ini").read_text(encoding="utf-8")
-        cls.cfg = Settings.from_text(cls.raw)
+        cls.cfg = Settings.from_text(cls.raw.replace("# language = auto", "language = pl"))
 
     def stats(self, limits=None):
         rows, summary = sample_data(time.time())
@@ -72,6 +72,25 @@ class RenderAndUiTests(unittest.TestCase):
         self.assertEqual(tray_badge(self.cfg, {"balance": Decimal("4.94")})[0], "$4,94")
         self.assertEqual(tray_badge(self.cfg, {}), ("—", self.cfg.secondary))
 
+    def test_compact_and_empty_error_states(self):
+        stamp = time.time()
+        compact = Settings.from_text(self.raw.replace("# compact = no", "compact = yes"))
+        self.assertEqual(desk_height(compact), 230)
+        image = desk_image(compact, self.stats(), stamp, "ONLINE", stamp, "GetVibeAPI", "model")
+        self.assertEqual(image.height(), 230)
+        self.assertTrue(png(image).startswith(b"\x89PNG"))
+        err_stats = dict(self.stats())
+        err_stats.update({"error": "401 · sprawdź klucz", "hint": "Ustawienia → Zmień klucz"})
+        err_image = desk_image(self.cfg, err_stats, stamp, "ERROR", stamp, "GetVibeAPI", "model")
+        self.assertTrue(png(err_image).startswith(b"\x89PNG"))
+        empty = desk_stats([], {})
+        empty.update({"error": "", "hint": ""})
+        self.assertTrue(png(desk_image(self.cfg, empty, stamp, "ONLINE", 0, "OpenCode", "")).startswith(b"\x89PNG"))
+        tip = tooltip(self.cfg, {**self.stats(), "usage_source": "local", "partial": True},
+                      "ONLINE", stamp, "Dostawca", "model")
+        self.assertIn("lokalna baza OpenCode", tip)
+        self.assertIn("Dane częściowe", tip)
+
     def test_conky_and_tooltip(self):
         text = conky_text(self.cfg, 336, 436)
         self.assertNotIn("@", text)
@@ -104,7 +123,7 @@ class RenderAndUiTests(unittest.TestCase):
         self.assertIn("Dziś", tip)
         self.assertIn("Ceny / 1M", tip)
         self.assertIn("out $0,0629", tip)
-        en = Settings.from_text(self.raw.replace("# language = pl", "language = en"))
+        en = Settings.from_text(self.raw.replace("# language = auto", "language = en"))
         tip_en = tooltip(en, stats, "ONLINE", stamp, "GetVibeAPI", "model")
         self.assertIn("Balance", tip_en)
         self.assertIn("$4.94", tip_en)
@@ -117,12 +136,14 @@ class RenderAndUiTests(unittest.TestCase):
             auto = Path(tmp) / "autostart" / "go-meter.desktop"
             startup(True, autostart_path=auto, meter_path="/opt/go meter/meter.py")
             content = auto.read_text(encoding="utf-8")
-            self.assertIn('Exec=/usr/bin/python3 -B "/opt/go meter/meter.py" --autostart', content)
+            self.assertIn(f'Exec="{sys.executable}" -B "/opt/go meter/meter.py" --autostart', content)
             self.assertEqual(auto.stat().st_mode & 0o777, 0o600)
             startup(False, autostart_path=auto, meter_path="/opt/go meter/meter.py")
             self.assertFalse(auto.exists())
         self.assertEqual(desktop_exec_arg("/home/user/x"), '"/home/user/x"')
-        self.assertEqual(desktop_exec_arg("/a b/$x%"), '"/a b/\\$x%%"')
+        self.assertEqual(desktop_exec_arg("/a b/$x%"), '"/a b/\\\\$x%%"')
+        with self.assertRaises(ValueError):
+            desktop_exec_arg("line\nbreak")
 
     def test_dashboard_tabs(self):
         w = Dashboard(self.cfg, True)
