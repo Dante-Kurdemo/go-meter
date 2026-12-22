@@ -81,6 +81,14 @@ A provider key is sent to the selected API origin. A configured address that fai
 
 OpenCode's public catalogs receive no API key. Prices are cached in memory for 30 minutes and matched by provider and exact model ID. IN/OUT is USD per million tokens. A star indicates possible pricing multipliers. Missing prices appear as a dash. The app never uses the price list to estimate missing costs.
 
+### GetVibe account balance and key limit
+
+When GetVibe reports `allowance: true`, `balanceUsd` is the remaining budget for the selected key. Go Meter shows **KEY LIMIT LEFT** and the cap (`spendLimit`) when available. It uses the amount returned by the API directly, since the key's reset period can differ from the calendar month.
+
+To see both amounts, supply a second key for the **same account** that can read its full balance. Set `GETVIBE_ACCOUNT_API_KEY` in the app's environment or put the key alone in `~/.config/go-meter/keys/getvibe-account` (mode `0600`, owned by you). The environment value takes precedence for this optional lookup. Go Meter only requests `/api/key/usage` with that key, over HTTPS on `getvibeapi.com` or `api.getvibeapi.com` on port 443. Local-only mode, custom origins, identical keys and primary keys that already show account funds skip this request.
+
+If the lookup succeeds, the dashboard shows **BALANCE** with the key budget underneath. The tray badge still shows the remaining key budget, including zero. Hover over the tray for both amounts. If the second key also returns an allowance or the lookup fails, the primary key's budget stays visible. Usage and prices always use the selected provider key.
+
 ### Keys and privacy
 
 No key is required for local activity. To use live data, choose a provider and click **Change key**. The default keeps the key in memory for this session. Saving writes a **plaintext** file readable only by your user. **Remove saved key** deletes only the selected provider's Go Meter file. Environment, session, OpenCode and legacy keys can still apply.
@@ -94,6 +102,8 @@ The first available key wins, in this order.
 5. The shared legacy `~/.config/go-meter/api-key`, only for `opencode` and `opencode-go`.
 
 Use regular files owned by your user with mode `0600` for keys. Keep secrets out of `settings.ini`, screenshots and issue reports. External desktop helpers receive a limited environment.
+
+The name `getvibe-account` is reserved for the optional balance file. A provider with that ID uses `keys/getvibe%2Daccount` for its own saved key. Provider IDs never automatically inherit `GETVIBE_ACCOUNT_API_KEY`.
 
 ## Data and troubleshooting
 
@@ -129,6 +139,8 @@ show_only_main_screen = yes
 ```
 
 For status bars, the running app publishes a private `status.json` in `$XDG_RUNTIME_DIR/go-meter-<uid>/` (usually under `/run/user/<uid>`). It includes provider, model, balance, limits, usage, source, coverage and timestamps. Unknown amounts or counts are JSON `null`. The historical field `month_cost` means **trailing 30 days**. The file is removed on normal exit.
+
+For GetVibe, `balance` is the main displayed amount. `balance_kind` is `account` or `key_allowance`, and `allowance` is true in the latter case. Use `account_balance`, `key_remaining` and `spend_limit` to read the three amounts separately. `key_allowance` describes the primary key even when the main display shows the account balance.
 
 ## Development
 
