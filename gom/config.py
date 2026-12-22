@@ -13,6 +13,15 @@ class SettingsError(ValueError):
     """Czytelny błąd pliku ustawień."""
 
 
+def system_language():
+    """Wybierz język interfejsu z locale systemowego (pl -> polski, reszta -> angielski)."""
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        value = os.environ.get(key)
+        if value:
+            return "pl" if re.split(r"[_@.-]", value.lower())[0] == "pl" else "en"
+    return "en"
+
+
 @dataclass
 class Settings:
     interval: int = 60
@@ -23,9 +32,12 @@ class Settings:
     alerts: tuple = (0, 10, 25)
     show: bool = True
     top: bool = False
-    language: str = "pl"
+    language: str = field(default_factory=system_language)
+    language_mode: str = "auto"
+    network: str = "known"
     provider: str = "auto"
     show_only_main_screen: bool = True
+    compact: bool = False
     mask: bool = True
     tray: bool = True
     sign: bool = True
@@ -56,7 +68,7 @@ class Settings:
 
     @classmethod
     def from_text(cls, text):
-        parser = configparser.ConfigParser(interpolation=None)
+        parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";",))
         parser.optionxform = str  # identyfikatory kont są wrażliwe na wielkość liter
         try:
             parser.read_file(io.StringIO(text))
@@ -74,18 +86,16 @@ class Settings:
             try:
                 value = float(raw) if isinstance(default, float) else int(raw)
             except ValueError as exc:
-                raise SettingsError(f"{section}.{key}: wymagana liczba") from exc
-            if isinstance(value, float) and not lo <= value <= hi:
-                raise SettingsError(f"{key}: zakres {lo}–{hi}")
+                raise SettingsError(f"{section}.{key}: expected a number") from exc
             if not lo <= value <= hi:
-                raise SettingsError(f"{key}: zakres {lo}–{hi}")
+                raise SettingsError(f"{key}: expected {lo}–{hi}")
             return value
 
         def yes(section, key, default=True):
             try:
                 return parser.getboolean(section, key, fallback=default)
             except ValueError as exc:
-                raise SettingsError(f"{section}.{key}: wymagane yes/no") from exc
+                raise SettingsError(f"{section}.{key}: expected yes/no") from exc
 
         def parts(value):
             return tuple(x.strip() for x in str(value).split(",") if x.strip())
@@ -98,7 +108,7 @@ class Settings:
             levels_raw = parts(opt("colors", "used_levels", "75,90"))
             levels = tuple(int(x) for x in levels_raw)
             if len(levels) != 2 or not 0 < levels[0] < levels[1] <= 100:
-                raise SettingsError("used_levels: dwa rosnące progi, np. 75,90")
+                raise SettingsError("used_levels: expected two increasing thresholds, e.g. 75,90")
             meter = opt("tray", "meter", "maximum", ("maximum", "minimum", *NAMES_KEYS))
             if meter == "minimum":
                 meter = "maximum"  # zgodność z 1.0
@@ -109,18 +119,19 @@ class Settings:
             ):
                 color = opt("colors", key, "#" + default)
                 if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-                    raise SettingsError(f"{key}: wymagany kolor #RRGGBB")
+                    raise SettingsError(f"{key}: expected #RRGGBB")
                 colors[key] = color
             aliases = dict(parser.items("aliases")) if parser.has_section("aliases") else {}
             pins = parts(opt("models", "pinned", ""))
             media = parts(opt("models", "extra_media", "")) + pins
             watch = parts(opt("models", "watch", ""))
-            language = opt("monitor", "language", "pl").lower()
+            language_mode = opt("monitor", "language", "auto").lower()
+            language = system_language() if language_mode == "auto" else language_mode
             if language not in ("pl", "en"):
-                raise SettingsError("monitor.language: pl, en")
+                raise SettingsError("monitor.language: auto, pl, en")
             provider = opt("monitor", "provider", "auto").strip()
-            if provider != "auto" and not re.fullmatch(r"[A-Za-z0-9_.@/-]{1,80}", provider):
-                raise SettingsError("monitor.provider: auto albo ID dostawcy")
+            if provider != "auto" and not paths.valid_provider(provider):
+                raise SettingsError("monitor.provider: expected auto or a provider ID")
         except ValueError as exc:
             if isinstance(exc, SettingsError):
                 raise
@@ -136,8 +147,11 @@ class Settings:
             show=yes("monitor", "show_on_start"),
             top=yes("monitor", "topmost", False),
             language=language,
+            language_mode=language_mode,
+            network=opt("monitor", "network", "known", ("known", "all", "off")),
             provider=provider,
             show_only_main_screen=yes("desktop", "show_only_main_screen", True),
+            compact=yes("desktop", "compact", False),
             mask=yes("monitor", "hide_emails"),
             tray=yes("tray", "enabled"),
             sign=yes("tray", "percent_sign"),
@@ -221,11 +235,13 @@ def load_config(demo=False, settings_path=None, default_path=None, warn=None):
     if demo:
         return default, Settings.from_text(default)
     paths.prepare_private_dir(settings_path.parent)
+    if settings_path.is_symlink() or (settings_path.exists() and not settings_path.is_file()):
+        raise SettingsError(f"Expected a regular settings file: {settings_path}")
     if not settings_path.exists():
         paths.atomic_write(settings_path, default.encode("utf-8"))
     elif settings_path.stat().st_mode & 0o077:
         os.chmod(settings_path, 0o600)
-    raw = settings_path.read_text(encoding="utf-8")
+    raw = settings_path.read_text(encoding="utf-8", errors="replace")
     try:
         cfg = Settings.from_text(raw)
         if "used_levels" not in raw:
@@ -235,7 +251,9 @@ def load_config(demo=False, settings_path=None, default_path=None, warn=None):
     except (SettingsError, configparser.Error) as exc:
         if warn:
             warn(str(exc)[:300])
-        return raw, Settings.from_text(default)
+        cfg = Settings.from_text(default)
+        cfg.network = "off"  # A broken INI must not silently enable provider requests.
+        return raw, cfg
 
 
 def edit_value(raw, section, name, value):

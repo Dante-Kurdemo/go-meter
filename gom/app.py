@@ -16,8 +16,8 @@ from PyQt5.QtCore import QLockFile, Qt, QTimer
 from PyQt5.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from . import opencode, paths
-from .api import fetch_provider_snapshot
-from .config import edit_value, load_config
+from .api import fetch_provider_snapshot, safe_error
+from .config import Settings, SettingsError, edit_value, load_config, system_language
 from .constants import APP_NAME, VERSION
 from .desktop import Desktop, Tray, configure, key_dialog, save_key
 from .i18n import state_label, tr
@@ -27,7 +27,7 @@ from .ui import Dashboard, theme
 
 def display_name(provider_id, info=None):
     name = (info or {}).get("name")
-    if name:
+    if name and name != provider_id:
         return str(name)
     known = {
         "opencode-go": "OpenCode Go",
@@ -46,23 +46,35 @@ def sample_data(now, lang="pl"):
     """Przykładowe dane żyją tylko w pamięci, bez HTTP i bez zapisu."""
     rows = []
     names = ["deepseek-v4.1-flash-1214-fast", "deepseek-v4.1-flash-1214", "glm-5.3-flash"]
+    ref = today()
+    prices = {
+        model: {
+            "input": Decimal("0.60") * rate,
+            "output": Decimal("2.40") * rate,
+            "cache_read": Decimal("0.06") * rate,
+            "currency": "USD", "unit": "1M", "source": "demo",
+        } for rate, model in enumerate(names, 1)
+    }
     for i in range(30):
         for j, model in enumerate(names):
             calls = max(1, (24 - i) // (j + 2) + (j == 0) * 6)
             tin = 4200 * calls
             tout = 310 * calls
             cached = 2800 * calls
-            usd = Decimal("0.0000006") * (tin + tout + cached) * (j + 1)
+            rate = prices[model]
+            usd = (rate["input"] * tin + rate["output"] * tout + rate["cache_read"] * cached) / 1_000_000
             rows.append(Usage(
-                today() - timedelta(days=i), "getvibe", model, calls,
+                ref - timedelta(days=i), "getvibe", model, calls,
                 tin, tout, cached, 0, 90 * calls, usd,
             ))
     summary = {
         "balance": Decimal("12.50"),
-        "today_cost": sum((r.usd for r in rows if r.day == today()), Decimal(0)),
-        "month_cost": sum((r.usd for r in rows), Decimal(0)),
+        "today_cost": sum((r.usd for r in rows if r.day == ref), Decimal(0)),
+        "month_cost": sum((r.usd for r in rows if r.day.month == ref.month), Decimal(0)),
         "currency": "USD",
         "source": "demo",
+        "prices": prices,
+        "prices_source": "demo",
     }
     return rows, summary
 
@@ -73,10 +85,11 @@ class Monitor:
     def __init__(self, qt, args, root):
         self.qt = qt
         self.demo = args.demo
+        self.local_only = getattr(args, "local_only", False)
         self.root = root
 
         def warn(msg):
-            QMessageBox.warning(None, "Go Meter", tr("pl", "bad_settings") + msg)
+            QMessageBox.warning(None, "Go Meter", tr(system_language(), "bad_settings") + msg)
 
         self.raw, self.cfg = load_config(self.demo, warn=warn)
         self.window = Dashboard(self.cfg, self.demo)
@@ -106,15 +119,20 @@ class Monitor:
         self.snapshot = None
         self.error = ""
         self.last_ok = 0
+        self.local_responses = queue.SimpleQueue()
+        self.local_pending = False
+        self.local_issue = ""
         self.local_time = 0
         self.local_due = 0
         self.last_written = 0
         self.state_cache = None
-        self.session_key = ("", "")
+        self.session_keys = {}
         self._config_sig = None
-        self._load_opencode(force=True)
         self.reset_state()
-        self._load_local()
+        if self.demo:
+            self.active_pid = "getvibe"
+            self.active_model = "deepseek-v4.1-flash-1214-fast"
+            self.providers_cfg = {"getvibe": {"name": "GetVibeAPI"}}
         self.window.tray_ok = self.cfg.tray and QSystemTrayIcon.isSystemTrayAvailable()
         self.tick()
         if self.demo or (self.cfg.show and not args.autostart) or not self.window.tray_ok:
@@ -125,8 +143,9 @@ class Monitor:
     # --- OpenCode i wybór dostawcy ---
     def _config_mtime(self):
         try:
-            st = paths.OPENCODE_CONFIG.stat()
-            return (st.st_mtime_ns, st.st_size)
+            path = opencode.config_path()
+            st = path.stat()
+            return (path, st.st_ino, st.st_mtime_ns, st.st_size)
         except OSError:
             return None
 
@@ -136,30 +155,45 @@ class Monitor:
             return False
         self._config_sig = sig
         cfg = opencode.load_config()
-        self.providers_cfg = opencode.providers(cfg)
+        previous = self.providers_cfg
+        # File and environment key references are resolved by the API worker
+        # only for an allowed request, never while populating the menu.
+        self.providers_cfg = opencode.providers(cfg, resolve_keys=False)
+        for pid in list(self.session_keys):
+            if previous.get(pid, {}).get("base_url") != self.providers_cfg.get(pid, {}).get("base_url"):
+                del self.session_keys[pid]
+        if previous.get(self.selected_provider) != self.providers_cfg.get(self.selected_provider):
+            self.reset_state()
         self.active_pid, self.active_model, _ = opencode.active_model(cfg)
         return True
 
+    def auto_provider(self):
+        if self.active_pid:
+            return self.active_pid
+        if self.local_all:
+            return self.local_all[-1].provider
+        if self.local_pending and self.local_all is None and not self.local_issue:
+            return ""
+        return next(iter(self.providers_cfg), "")
+
     def _select_provider(self):
-        wanted = self.cfg.provider if self.cfg.provider != "auto" else self.active_pid
-        if not wanted:
-            if self.providers_cfg:
-                wanted = next(iter(self.providers_cfg))
-            elif self.local_all:
-                wanted = self.local_all[-1].provider
-            else:
-                wanted = "opencode"
+        wanted = self.cfg.provider if self.cfg.provider != "auto" else self.auto_provider()
+        if self.demo:
+            wanted = self.active_pid
         if wanted != self.selected_provider:
             self.selected_provider = wanted
-            info = self.providers_cfg.get(wanted) or {}
-            self.provider_name = display_name(wanted, info)
-            self.model_name = self.active_model if wanted == self.active_pid else ""
             self.reset_state()
-            return True
-        info = self.providers_cfg.get(wanted) or {}
-        self.provider_name = display_name(wanted, info)
+        self.provider_name = display_name(wanted, self.providers_cfg.get(wanted))
         self.model_name = self.active_model if wanted == self.active_pid else ""
-        return False
+
+    def _update_local_rows(self):
+        pid = self.selected_provider
+        self.local_rows = (None if self.local_all is None else
+                           [r for r in self.local_all if r.provider == pid])
+        providers = set(self.providers_cfg)
+        providers.update(r.provider for r in self.local_all or [])
+        providers.update(p for p in (pid, self.active_pid) if p)
+        self.provider_list = [(p, display_name(p, self.providers_cfg.get(p))) for p in sorted(providers)]
 
     def reset_state(self):
         self.version += 1
@@ -170,48 +204,58 @@ class Monitor:
         self.error = ""
         self.due = 0
         self.last_ok = 0
+        self.desktop.next = 0
+        self._update_local_rows()
 
-    def _load_local(self):
-        self.local_all = opencode.local_usage(days=31)
-        self.local_time = time.time()
-        self.local_due = self.local_time + 10
-        providers = set(self.providers_cfg)
-        if self.local_all:
-            providers.update(r.provider for r in self.local_all)
-        if self.selected_provider:
-            providers.add(self.selected_provider)
-        if self.active_pid:
-            providers.add(self.active_pid)
-        names = []
-        for pid in sorted(providers):
-            info = self.providers_cfg.get(pid) or {}
-            names.append((pid, display_name(pid, info)))
-        self.provider_list = names
-        if self.local_all is not None:
-            if self.selected_provider:
-                self.local_rows = [r for r in self.local_all if r.provider == self.selected_provider]
-            else:
-                self.local_rows = []
+    def _poll_local(self, now):
+        """One SQLite reader at a time. Only the GUI thread updates the selection."""
+        if self.local_pending:
+            try:
+                rows, issue = self.local_responses.get_nowait()
+            except queue.Empty:
+                return
+            self.local_pending = False
+            self.local_all = rows
+            self.local_issue = issue
+            self.local_time = now if rows is not None else 0
+            self.local_due = now + 10
+            self.desktop.next = 0
+            self._update_local_rows()
+        if now < self.local_due:
+            return
+
+        results = self.local_responses
+        self.local_pending = True
+
+        def read():
+            try:
+                rows = opencode.local_usage(days=30)
+                issue = "" if rows is not None else (
+                    "db_unreadable" if paths.OPENCODE_DB.expanduser().is_file() else "no_local_db")
+            except Exception:
+                rows, issue = None, "db_unreadable"
+            results.put((rows, issue))
+
+        threading.Thread(target=read, daemon=True, name="read-opencode").start()
 
     # --- Odczyt API dostawcy ---
     def request_snapshot(self, now):
-        if self.demo or self.pending:
-            if self.pending and not self.demo:
-                self.rerun = True
-            return
         pid = self.selected_provider
+        network = self.cfg.network
+        if self.demo or self.local_only or self.pending or not pid or network == "off":
+            return
         info = dict(self.providers_cfg.get(pid) or {})
-        if self.session_key[0] == pid and self.session_key[1]:
-            info["api_key"] = self.session_key[1]
+        if pid in self.session_keys:
+            info["session_key"] = self.session_keys[pid]
         self.pending = True
         generation, results = self.version, self.responses
         lang = self.cfg.language
 
         def read():
             try:
-                summary, rows, err = fetch_provider_snapshot(pid, info, lang=lang)
+                summary, rows, err = fetch_provider_snapshot(pid, info, lang=lang, network=network)
             except Exception as exc:
-                summary, rows, err = None, None, str(exc)[:120]
+                summary, rows, err = None, None, safe_error(exc, lang=lang)
             results.put((generation, pid, summary, rows, err))
 
         threading.Thread(target=read, daemon=True, name="read-provider").start()
@@ -230,17 +274,11 @@ class Monitor:
             if self.rerun:
                 self.rerun = False
                 self.due = 0
-            if summary is not None or rows is not None:
-                if summary is not None:
-                    self.snapshot = summary
-                if rows is not None:
-                    self.provider_rows = rows
-                self.last_ok = now
-            elif err:
-                self.snapshot = None
-                self.provider_rows = None
-            else:
-                self.last_ok = now
+            # A partial response replaces the whole snapshot. Never join a new
+            # balance with stale activity (or a new report with an old balance).
+            self.snapshot = summary
+            self.provider_rows = rows
+            self.last_ok = now if summary is not None or rows is not None else 0
             self.desktop.next = 0
 
     # --- Pętla ---
@@ -255,15 +293,18 @@ class Monitor:
         now = time.time()
         w = self.window
         w.tray_ok = self.cfg.tray and QSystemTrayIcon.isSystemTrayAvailable()
-        if self._load_opencode():
-            if self._select_provider():
-                self.desktop.next = 0
+        try:
+            (self.root / "show").unlink()
+        except OSError:
+            pass
         else:
-            self._select_provider()
+            w.bring()
+        if not self.demo:
+            if self._load_opencode():
+                self._update_local_rows()
+            self._poll_local(now)
+        self._select_provider()
         self.accept(now)
-        if not self.demo and now >= self.local_due:
-            self._load_local()
-            self.desktop.next = 0
         if not self.demo and now >= self.due:
             self.request_snapshot(now)
 
@@ -278,13 +319,26 @@ class Monitor:
             rows = self.current_rows()
             summary = self.snapshot or {}
             state = self._state(rows)
-        rows_for_stats = rows if rows is not None else []
-        stats = desk_stats(rows_for_stats, summary)
-        if rows is None:
-            stats["no_local_db"] = True
-
+        stats = desk_stats(rows, summary)
         lang = self.cfg.language
-        color = (self.cfg.green if state == "ONLINE" else
+        if rows is None:
+            stats["db_message"] = tr(lang, self.local_issue or "db_loading")
+        stats["error"] = self.error
+        if self.demo:
+            source = "demo"
+        elif self.provider_rows is not None:
+            source = "api"
+        elif self.local_rows is not None:
+            source = "local"
+        else:
+            source = ""
+        stats["usage_source"] = source
+        stamp_read = self.local_time if source == "local" else self.last_ok
+        if self.error:
+            err_txt = self.error
+            if err_txt == tr(lang, "err_nokey") or err_txt.startswith("401"):
+                stats["hint"] = tr(lang, "hint_key")
+        color = (self.cfg.green if state in ("ONLINE", "LOCAL") else
                  self.cfg.yellow if state == "DEMO" else self.cfg.orange)
         state_text = state_label(lang, state)
         if w.badge.text() != state_text or not w.badge.styleSheet():
@@ -299,35 +353,52 @@ class Monitor:
         def stamp(t):
             return datetime.fromtimestamp(t).strftime("%H:%M:%S") if t else "—"
 
-        w.note.setText(
-            tr(lang, "note_usage") + (self.error or stamp(self.last_ok)) +
-            tr(lang, "note_report") + (self.error if self.local_all is None and not self.demo else stamp(self.local_time))
-        )
+        notes = []
+        if source:
+            notes.append(tr(lang, "tooltip_source_" + source) + "   " + stamp(stamp_read))
+        else:
+            notes.append(stats["db_message"])
+        if self.error:
+            notes.append("API   " + self.error)
+            if stats.get("hint"):
+                notes.append(stats["hint"])
+        elif self.last_ok and source != "api" and not self.demo:
+            notes.append(tr(lang, "api_read") + "   " + stamp(self.last_ok))
+        if stats.get("partial"):
+            notes.append(tr(lang, "note_partial"))
+        w.note.setText("   •   ".join(notes))
         self.tray.set_providers(self.provider_list, self.cfg.provider)
-        self.tray.update(self.cfg, stats, state, self.last_ok, self.provider_name, self.model_name)
-        self.desktop.update(stats, now, state, self.last_ok, self.provider_name, self.model_name)
+        self.tray.update(self.cfg, stats, state, stamp_read, self.provider_name, self.model_name)
+        self.desktop.update(stats, now, state, stamp_read, self.provider_name, self.model_name)
         w.refresh.setEnabled(not self.pending)
         details = [self.desktop.label]
         if self.demo:
             details.append(tr(lang, "demo_offline"))
         else:
             details.append(tr(lang, "reset_report"))
+            if self.local_only or self.cfg.network == "off":
+                details.append(tr(lang, "network_off"))
         if not w.tray_ok:
             details.append(tr(lang, "no_tray"))
         w.sync.setText("    /    ".join(details))
         self._write_status(stats, state, summary, now)
 
     def _state(self, rows):
-        if self.error:
-            if self.snapshot is not None or rows:
-                return "ONLINE"
-            return "ERROR"
-        if self.snapshot is not None or rows is not None:
-            return "ONLINE"
-        return "CONNECTING"
+        if self.provider_rows is not None or self.snapshot is not None:
+            return "PARTIAL" if self.error or (self.snapshot or {}).get("partial") else "ONLINE"
+        if rows is not None:
+            return "LOCAL"
+        if self.pending or not self.local_issue:
+            return "CONNECTING"
+        return "ERROR"
 
     def _write_status(self, stats, state, summary, now):
+        known = stats["rows_known"]
+        source = stats["usage_source"]
         payload = {
+            "usage_source": source or None,
+            "partial": state == "PARTIAL" or bool(stats.get("partial")),
+            "rows_known": known,
             "provider": self.selected_provider,
             "provider_name": self.provider_name,
             "model": self.model_name,
@@ -337,19 +408,20 @@ class Monitor:
             "today_cost": float(stats.get("today")) if stats.get("use_cost") and stats.get("today") is not None else None,
             "month_cost": float(stats.get("month")) if stats.get("use_cost") and stats.get("month") is not None else None,
             "use_cost": bool(stats.get("use_cost")),
-            "calls_today": int(stats.get("calls_today") or 0),
-            "tokens_today": int(stats.get("tokens_today") or 0),
-            "cache_today": int(stats.get("cache_today") or 0),
+            "calls_today": stats["calls_today"] if known else None,
+            "tokens_today": stats["tokens_today"] if known else None,
+            "cache_today": stats["cache_today"] if known else None,
             "limits": stats.get("limits") or [],
-            "updated": self.last_ok or now,
+            "updated": (self.local_time if source == "local" else self.last_ok) or None,
+            "api_updated": self.last_ok if self.last_ok and not self.demo else None,
         }
         text = json.dumps(payload, ensure_ascii=False, sort_keys=True)
         if text == self.state_cache and now - self.last_written < 10:
             return
-        self.state_cache = text
-        self.last_written = now
         try:
             paths.atomic_write(self.root / "status.json", text.encode("utf-8"), mode=0o600)
+            self.state_cache = text
+            self.last_written = now
         except OSError:
             pass
 
@@ -361,15 +433,9 @@ class Monitor:
         self.tick()
 
     def apply(self, raw):
-        tmp = self.root / "check.ini"
-        try:
-            paths.atomic_write(tmp, raw.encode("utf-8"))
-            cfg = __import__("gom.config", fromlist=["Settings"]).Settings.from_text(raw)
-            if not self.demo:
-                paths.atomic_write(paths.SETTINGS, raw.encode("utf-8"))
-        except Exception:
-            tmp.unlink(missing_ok=True)
-            raise
+        cfg = Settings.from_text(raw)
+        if not self.demo:
+            paths.atomic_write(paths.SETTINGS, raw.encode("utf-8"))
         self.raw, self.cfg = raw, cfg
         w = self.window
         self.desktop.close()
@@ -377,6 +443,8 @@ class Monitor:
         prior = w.cfg
         w.cfg = cfg
         w.badge.setStyleSheet("")
+        if prior.network != cfg.network or prior.language != cfg.language:
+            self.reset_state()
         if prior.language != cfg.language:
             w.set_language(cfg.language)
         self.tray.retranslate(cfg)
@@ -405,21 +473,31 @@ class Monitor:
         finally:
             self.dialog = False
 
-    def login(self):
-        token, remember = key_dialog(self.window, self.cfg.language, self.selected_provider)
+    def login(self, pid=None, parent=None):
+        pid = pid or self.selected_provider
+        if not pid:
+            return
+        base = self.providers_cfg.get(pid, {}).get("base_url")
+        token, remember = key_dialog(parent or self.window, self.cfg.language, pid)
         if not token:
+            return
+        if base != self.providers_cfg.get(pid, {}).get("base_url"):
+            QMessageBox.warning(parent or self.window, tr(self.cfg.language, "keyring_title"),
+                                tr(self.cfg.language, "key_origin_changed"))
             return
         if remember:
             try:
-                save_key(self.selected_provider, token)
-                self.session_key = ("", "")
-            except OSError as exc:
-                QMessageBox.warning(self.window, tr(self.cfg.language, "keyring_title"), str(exc)[:200])
-                self.session_key = (self.selected_provider, token)
+                save_key(pid, token)
+                self.session_keys.pop(pid, None)
+            except (OSError, ValueError):
+                QMessageBox.warning(self.window, tr(self.cfg.language, "keyring_title"),
+                                    tr(self.cfg.language, "keyring_save_failed"))
+                self.session_keys[pid] = token
         else:
-            self.session_key = (self.selected_provider, token)
-        self.reset_state()
-        self.tick()
+            self.session_keys[pid] = token
+        if pid == self.selected_provider:
+            self.reset_state()
+            self.tick()
 
     def close(self):
         if self.closed:
@@ -438,16 +516,17 @@ class Monitor:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Go Meter • uniwersalny monitor OpenCode")
+    parser = argparse.ArgumentParser(prog="go-meter", description="Go Meter • OpenCode usage monitor")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {VERSION}")
-    parser.add_argument("--demo", action="store_true", help="Bez API, tylko przykładowe dane")
-    parser.add_argument("--autostart", action="store_true", help="Ukryj okno po starcie, jeśli jest zasobnik")
+    parser.add_argument("--demo", action="store_true", help="Use sample data without reading OpenCode or contacting providers")
+    parser.add_argument("--local-only", action="store_true", help="Disable all provider and price requests for this run")
+    parser.add_argument("--autostart", action="store_true", help="Start hidden when a system tray is available")
     args = parser.parse_args(argv)
     os.umask(0o077)
     if not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY") and not os.getenv("QT_QPA_PLATFORM"):
-        sys.exit("Uruchom w sesji graficznej Linux, jako zwykły użytkownik.")
+        sys.exit("Run Go Meter in a Linux desktop session.")
     if sys.platform == "linux" and os.geteuid() == 0:
-        sys.exit("Go Meter uruchamiaj bez sudo.")
+        sys.exit("Run Go Meter without sudo.")
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     qt = QApplication([sys.argv[0]])
@@ -462,20 +541,23 @@ def main(argv=None):
     root = runtime / ("go-meter-" + str(os.getuid()) + ("-demo" if args.demo else ""))
     root.mkdir(exist_ok=True, mode=0o700)
     if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
-        sys.exit("Wymagany własny prywatny katalog: " + str(root))
+        sys.exit("Expected a private runtime directory: " + str(root))
     lock = QLockFile(str(root / "lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(0):
         (root / "show").touch()
         return 0
-    app = Monitor(qt, args, root)
+    try:
+        app = Monitor(qt, args, root)
+    except (OSError, SettingsError) as exc:
+        lock.unlock()
+        sys.exit(f"Go Meter: {exc}")
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: qt.quit())
     try:
         return qt.exec_()
     finally:
         app.close()
-        (root / "check.ini").unlink(missing_ok=True)
         lock.unlock()
 
 
