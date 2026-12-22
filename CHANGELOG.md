@@ -11,7 +11,7 @@
 - English-only application interface and documentation (legacy `language` values are accepted but the UI stays English).
 - Local-only sessions with `--local-only` and a live API access selector. Custom API URLs require explicit opt-in.
 - Support for a global `opencode.jsonc` file, XDG data directories and the older SQLite `message` layout.
-- Private reporting instructions, offline integration tests and English demo screenshots.
+- Private reporting instructions, offline integration tests and refreshed English demo screenshots.
 
 ### Changed
 - Widget header keeps the `Go Meter` brand next to the active provider name.
