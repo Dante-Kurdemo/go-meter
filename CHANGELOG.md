@@ -4,18 +4,18 @@
 
 ### Added
 - User-level `install.sh` / `uninstall.sh`, `go-meter` command, desktop launcher and SVG icon.
-- Simple General settings form (provider, language, corner, scale, model count, compact widget, main-screen mode, start-on-login) with the raw INI editor moved to an Advanced tab.
+- Simple General settings form (provider, corner, scale, model count, compact widget, main-screen mode, start-on-login) with the raw INI editor moved to an Advanced tab.
 - Compact widget layout with balance and 7-day chart only (`[desktop] compact = yes`).
 - Clear empty/error states in the widget and dashboard with a key-setup hint.
 - English-first documentation, LICENSE, CONTRIBUTING and CHANGELOG.
-- Automatic UI language from the system locale (`language = auto`).
+- English-only application interface and documentation (legacy `language` values are accepted but the UI stays English).
 - Local-only sessions with `--local-only` and a live API access selector. Custom API URLs require explicit opt-in.
 - Support for a global `opencode.jsonc` file, XDG data directories and the older SQLite `message` layout.
 - Private reporting instructions, offline integration tests and English demo screenshots.
 
 ### Changed
 - Widget header keeps the `Go Meter` brand next to the active provider name.
-- Larger model/price text and clearer localized `in/out` labels (`wej/wyj`) and `/1M` price headers.
+- Larger model/price text, clear `in/out` labels and `/1M` price headers.
 - Provider switching clears stale rows immediately; provider usage rows no longer mix calendar-month spend with the trailing 30-day window.
 - Explicit cost-known vs unknown handling; partial provider coverage is marked in the footer, dashboard and tray tooltip.
 - Tray provider menu uses friendly names; dashboard status/tooltip show whether usage comes from the provider API or the local OpenCode database.
@@ -25,7 +25,6 @@
 - Session keys take priority over saved keys. The key dialog defaults to session-only storage.
 
 ### Fixed
-- Correct Polish plurals for request counts (`1 wywołanie`, `2 wywołania`, `5 wywołań`).
 - Pricing cache/error isolation and peak-hour marker are preserved for all supported providers.
 - Demo skips real OpenCode files. Invalid API URLs cannot fall back to another origin.
 - Missing costs, recorded zeroes and unavailable history have distinct displays. Incomplete API responses clear stale data.
@@ -50,7 +49,7 @@
 
 ## 1.6.0 - 2026-12-21
 
-- Account balance card, EN/PL interface, language menu and main-screen-only mode.
+- Account balance card and main-screen-only mode.
 
 ## 1.1.0
 

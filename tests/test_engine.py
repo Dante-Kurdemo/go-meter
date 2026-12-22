@@ -33,7 +33,7 @@ class SettingsTests(unittest.TestCase):
         cfg = Settings.from_text(self.raw_default())
         self.assertEqual(cfg.interval, 60)
         self.assertEqual(cfg.provider, "auto")
-        self.assertEqual(cfg.language, "pl")
+        self.assertEqual(cfg.language, "en")
         self.assertEqual(cfg.scale, 1.0)
         self.assertEqual(cfg.count, 3)
         self.assertTrue(cfg.show_only_main_screen)
@@ -44,13 +44,15 @@ class SettingsTests(unittest.TestCase):
         base = self.raw_default()
         explicit = Settings.from_text(base.replace("# provider = auto", "provider = getvibe"))
         self.assertEqual(explicit.provider, "getvibe")
-        en = Settings.from_text(base.replace("# language = auto", "language = en"))
+        en = Settings.from_text(base.replace("[monitor]\n", "[monitor]\nlanguage = en\n"))
         self.assertEqual(en.language, "en")
+        legacy = Settings.from_text(base.replace("[monitor]\n", "[monitor]\nlanguage = pl\n"))
+        self.assertEqual(legacy.language, "en")
         off = Settings.from_text(base.replace("# show_only_main_screen = yes", "show_only_main_screen = no"))
         self.assertFalse(off.show_only_main_screen)
         for bad in ("de", "zly provider", "a" * 100):
             with self.assertRaises(SettingsError):
-                Settings.from_text(base.replace("# language = auto", "language = " + bad))
+                Settings.from_text(base.replace("[monitor]\n", "[monitor]\nlanguage = " + bad + "\n"))
         with self.assertRaises(SettingsError):
             Settings.from_text(base.replace("# provider = auto", "provider = zly provider"))
 
@@ -61,7 +63,7 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(cfg.language, "en")
         with patch.dict(os.environ, {"LANG": "pl_PL.UTF-8", "LC_ALL": "", "LC_MESSAGES": ""}):
             cfg = Settings.from_text(base)
-            self.assertEqual(cfg.language, "pl")
+            self.assertEqual(cfg.language, "en")
         compact = Settings.from_text(base.replace("# compact = no", "compact = yes"))
         self.assertTrue(compact.compact)
 
@@ -376,13 +378,10 @@ class ModelsTests(unittest.TestCase):
         self.assertTrue(partial["partial"])
 
     def test_requests_phrase(self):
-        self.assertEqual(requests_phrase("pl", 0), "0 wywołań")
-        self.assertEqual(requests_phrase("pl", 1), "1 wywołanie")
-        self.assertEqual(requests_phrase("pl", 2), "2 wywołania")
-        self.assertEqual(requests_phrase("pl", 12), "12 wywołań")
-        self.assertEqual(requests_phrase("pl", 22), "22 wywołania")
-        self.assertEqual(requests_phrase("en", 1), "1 request")
-        self.assertEqual(requests_phrase("en", 2), "2 requests")
+        for lang in ("en", "pl"):
+            self.assertEqual(requests_phrase(lang, 0), "0 requests")
+            self.assertEqual(requests_phrase(lang, 1), "1 request")
+            self.assertEqual(requests_phrase(lang, 2), "2 requests")
 
     def test_group_within_total_and_sample(self):
         ref = date(2026, 12, 22)

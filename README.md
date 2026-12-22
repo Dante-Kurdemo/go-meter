@@ -56,7 +56,7 @@ Both commands remove the Go Meter login entry. A manifest records the installed 
 ## First run
 
 1. **Check the provider.** Auto follows the `model` field in the global [OpenCode configuration](https://opencode.ai/docs/config/). Without a default model, it uses the most recently active provider in the last 30 UTC days, then the first configured provider. Project overrides and interactive model changes are outside this scope.
-2. **Choose a view.** Open **Settings → General** in the dashboard or tray. Select a provider, language, corner, scale, model count, compact mode and startup behavior. **Advanced (INI)** exposes the full [settings template](settings.ini). The UI follows the system language by default, using Polish for Polish locales and English otherwise.
+2. **Choose a view.** Open **Settings → General** in the dashboard or tray. Select a provider, corner, scale, model count, compact mode and startup behavior. **Advanced (INI)** exposes the full [settings template](settings.ini). The interface is English-only.
 3. **Explore usage.** Select Today, 7 days or 30 days and switch between Models, Days and Costs. Click a heading to sort. Share is based on request count. Costs filters for positive recorded costs. The top cards always cover today and the last 30 days.
 4. **Open the dashboard again.** Click the tray icon, double-click the floating Qt panel or run the command again. With a tray, closing the dashboard hides it. Without a tray, closing the window exits Go Meter.
 
@@ -116,7 +116,6 @@ Go Meter creates `~/.config/go-meter/settings.ini` on first normal launch. A min
 ```ini
 [monitor]
 provider = auto
-language = auto
 network = off
 interval = 60
 

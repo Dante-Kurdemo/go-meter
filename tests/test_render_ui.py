@@ -68,8 +68,8 @@ class RenderAndUiTests(unittest.TestCase):
                   "labels": ["1"] * 7, "models": {}, "limits": [], "prev": Decimal(0)}
         image = desk_image(self.cfg, tokens, stamp, "ONLINE", stamp, "Dostawca X", "")
         self.assertTrue(png(image).startswith(b"\x89PNG"))
-        self.assertEqual(tray_badge(self.cfg, tokens)[0], "12,0 tys.")
-        self.assertEqual(tray_badge(self.cfg, {"balance": Decimal("4.94")})[0], "$4,94")
+        self.assertEqual(tray_badge(self.cfg, tokens)[0], "12.0k")
+        self.assertEqual(tray_badge(self.cfg, {"balance": Decimal("4.94")})[0], "$4.94")
         self.assertEqual(tray_badge(self.cfg, {}), ("—", self.cfg.secondary))
 
     def test_compact_and_empty_error_states(self):
@@ -80,7 +80,7 @@ class RenderAndUiTests(unittest.TestCase):
         self.assertEqual(image.height(), 230)
         self.assertTrue(png(image).startswith(b"\x89PNG"))
         err_stats = dict(self.stats())
-        err_stats.update({"error": "401 · sprawdź klucz", "hint": "Ustawienia → Zmień klucz"})
+        err_stats.update({"error": "401 · check key", "hint": "Settings → Change key"})
         err_image = desk_image(self.cfg, err_stats, stamp, "ERROR", stamp, "GetVibeAPI", "model")
         self.assertTrue(png(err_image).startswith(b"\x89PNG"))
         empty = desk_stats([], {})
@@ -88,8 +88,8 @@ class RenderAndUiTests(unittest.TestCase):
         self.assertTrue(png(desk_image(self.cfg, empty, stamp, "ONLINE", 0, "OpenCode", "")).startswith(b"\x89PNG"))
         tip = tooltip(self.cfg, {**self.stats(), "usage_source": "local", "partial": True},
                       "ONLINE", stamp, "Dostawca", "model")
-        self.assertIn("lokalna baza OpenCode", tip)
-        self.assertIn("Dane częściowe", tip)
+        self.assertIn("local OpenCode database", tip)
+        self.assertIn("Partial data", tip)
 
     def test_conky_and_tooltip(self):
         text = conky_text(self.cfg, 336, 436)
@@ -118,11 +118,11 @@ class RenderAndUiTests(unittest.TestCase):
         tip = tooltip(self.cfg, stats, "ONLINE", stamp, "GetVibeAPI", "deepseek-v4.1-flash-1214-fast")
         self.assertIn("OpenCode", tip)
         self.assertIn("GetVibeAPI", tip)
-        self.assertIn("Saldo", tip)
-        self.assertIn("$4,94", tip)
-        self.assertIn("Dziś", tip)
-        self.assertIn("Ceny / 1M", tip)
-        self.assertIn("out $0,0629", tip)
+        self.assertIn("Balance", tip)
+        self.assertIn("$4.94", tip)
+        self.assertIn("Today UTC", tip)
+        self.assertIn("Prices / 1M", tip)
+        self.assertIn("out $0.0629", tip)
         en = Settings.from_text(self.raw.replace("# language = auto", "language = en"))
         tip_en = tooltip(en, stats, "ONLINE", stamp, "GetVibeAPI", "model")
         self.assertIn("Balance", tip_en)
@@ -148,8 +148,8 @@ class RenderAndUiTests(unittest.TestCase):
     def test_dashboard_tabs(self):
         w = Dashboard(self.cfg, True)
         self.assertEqual(w.tabs.count(), 3)
-        self.assertEqual(w.tabs.tabText(0), "Modele")
-        self.assertEqual(w.tabs.tabText(1), "Dni")
+        self.assertEqual(w.tabs.tabText(0), "Models")
+        self.assertEqual(w.tabs.tabText(1), "Days")
         self.assertEqual(w.period.count(), 3)
         rows, summary = sample_data(time.time())
         summary["prices"] = {

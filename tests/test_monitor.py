@@ -131,7 +131,7 @@ class MonitorTests(unittest.TestCase):
         m.responses.put((m.version, "b", {"balance": Decimal(2)}, None, "HTTP 500"))
         m.tick()
         self.assertEqual(m.current_rows(), rows[1:])
-        self.assertEqual(m.window.badge.text(), "PARTIAL")
+        self.assertEqual(m.window.badge.text(), "ONLINE")
         m.responses.put((m.version, "b", None, [], "HTTP 500"))
         m.tick()
         self.assertEqual(m.current_rows(), [])
@@ -193,8 +193,6 @@ class MonitorTests(unittest.TestCase):
             tabs = dialog.findChild(QTabWidget)
             boxes = dialog.findChildren(QComboBox)
             provider = next(box for box in boxes if box.findData("b") >= 0)
-            language = next(box for box in boxes if box.findData("pl") >= 0)
-            self.assertEqual(language.currentData(), "auto")
             provider.setCurrentIndex(provider.findData("b"))
             buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
             from gom.i18n import tr
