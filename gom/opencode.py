@@ -127,7 +127,9 @@ def provider_key(provider_id, info=None):
     if token:
         return token
     env_name = re.sub(r"[^A-Za-z0-9]", "_", pid).upper() + "_API_KEY"
-    token = os.environ.get(env_name, "").strip() or str(info.get("api_key") or "").strip()
+    # Punctuation and case can map several provider IDs to the account secret.
+    token = "" if env_name == "GETVIBE_ACCOUNT_API_KEY" else os.environ.get(env_name, "").strip()
+    token = token or str(info.get("api_key") or "").strip()
     if not token:
         token = _plain_secret(info.get("key_ref"))
     if token:

@@ -349,10 +349,21 @@ def tooltip(cfg, stats, state, stamp, provider_name="", model_name=""):
     if model_name:
         lines.append(f"{tr(lang, 'tooltip_model')}   {model_name}")
     balance = stats.get("balance")
-    lines.append(
-        tr(lang, "tooltip_balance") + "   ·   "
-        + ("$" + usd(balance, 2, lang) if balance is not None else "—")
-    )
+    account_balance = stats.get("account_balance")
+    key_remaining = stats.get("key_remaining")
+    key_allowance = bool(stats.get("key_allowance", stats.get("allowance", False)))
+    limit = stats.get("spend_limit")
+    if account_balance is not None:
+        lines.append(tr(lang, "tooltip_balance") + "   ·   $" + usd(account_balance, 2, lang))
+    elif not key_allowance:
+        lines.append(tr(lang, "tooltip_balance") + "   ·   "
+                     + ("$" + usd(balance, 2, lang) if balance is not None else "—"))
+    if key_remaining is not None:
+        lines.append(tr(lang, "tooltip_allowance") + "   ·   $" + usd(key_remaining, 2, lang))
+    elif key_allowance and balance is not None:
+        lines.append(tr(lang, "tooltip_allowance") + "   ·   $" + usd(balance, 2, lang))
+    if limit is not None:
+        lines.append(tr(lang, "tooltip_limit") + "   ·   $" + usd(limit, 2, lang))
     metric = "tooltip_spend" if stats.get("use_cost") else "label_tokens_widget"
     lines.append(tr(lang, metric) + "   ·   " + _spend_text(stats, lang))
     limits = _limit_lines(cfg, stats, lang, time.time())
@@ -398,7 +409,10 @@ def tray_badge(cfg, stats):
     lang = getattr(cfg, "language", "pl")
     if not stats:
         return "—", cfg.secondary
-    balance = stats.get("balance")
+    # Panel tray defaults to the key limit left; fall back to account balance.
+    balance = stats.get("key_remaining") if stats.get("key_allowance") else None
+    if balance is None:
+        balance = stats.get("balance")
     if balance is not None:
         digits = 2 if balance < 100 else 0
         return "$" + usd(balance, digits, lang), cfg.yellow
