@@ -226,6 +226,19 @@ class MonitorTests(unittest.TestCase):
         desktop.update({}, now + 4, "ERROR", 0)
         self.assertEqual(desktop.card.height(), height)
 
+    def test_status_distinguishes_account_balance_and_exhausted_key(self):
+        monitor = self.monitor()
+        summary = {"balance": Decimal("19.75"), "account_balance": Decimal("19.75"),
+                   "key_allowance": True, "key_remaining": Decimal(0), "spend_limit": Decimal(5)}
+        stats = desk_stats([], summary)
+        stats["usage_source"] = "api"
+        monitor._write_status(stats, "ONLINE", summary, time.time())
+        out = json.loads((self.root / "status.json").read_text())
+        self.assertEqual(out["balance"], out["account_balance"])
+        self.assertEqual((out["balance"], out["key_remaining"], out["spend_limit"]), (19.75, 0, 5))
+        self.assertEqual((out["balance_kind"], out["allowance"], out["key_allowance"]),
+                         ("account", False, True))
+
     def test_missing_activity_never_looks_like_zero_usage(self):
         cfg = Settings(language="en")
         summary = {"today_cost": Decimal(3), "month_cost": Decimal(90)}
