@@ -33,7 +33,7 @@ class RenderAndUiTests(unittest.TestCase):
     def test_desk_and_tray(self):
         stamp = time.time()
         stats = self.stats()
-        image = desk_image(self.cfg, stats, stamp, "DEMO", stamp, "GetVibeAPI", "deepseek-v4.1-flash-1214-fast")
+        image = desk_image(self.cfg, stats, stamp, "DEMO", stamp, "GetVibeAPI", "gpt-5.2")
         self.assertEqual(image.width(), 336)
         self.assertEqual(image.height(), desk_height(self.cfg))
         self.assertEqual(desk_height(self.cfg), 436)
@@ -71,6 +71,26 @@ class RenderAndUiTests(unittest.TestCase):
         self.assertEqual(tray_badge(self.cfg, tokens)[0], "12.0k")
         self.assertEqual(tray_badge(self.cfg, {"balance": Decimal("4.94")})[0], "$4.94")
         self.assertEqual(tray_badge(self.cfg, {}), ("—", self.cfg.secondary))
+
+    def test_balance_tile_tooltip_and_tray_distinguish_zero_key_budget(self):
+        summary = {"balance": Decimal("12.34"), "account_balance": Decimal("12.34"),
+                   "key_allowance": True, "key_remaining": Decimal(0), "spend_limit": Decimal(5)}
+        stats = desk_stats([], summary)
+        w = Dashboard(self.cfg, True)
+        w.set_data([], stats, summary, "GetVibeAPI", "")
+        tile = w.tiles["balance"]
+        self.assertEqual((tile.title, tile.value, tile.sub), ("BALANCE", "$12.34", "Key left $0.00 / $5.00"))
+        self.assertEqual(tray_badge(self.cfg, stats)[0], "$0.00")
+        tip = tooltip(self.cfg, stats, "ONLINE", 0)
+        self.assertIn("Balance   ·   $12.34", tip)
+        self.assertIn("Key limit left   ·   $0.00", tip)
+        self.assertIn("Key limit   ·   $5.00", tip)
+        self.assertFalse(desk_image(self.cfg, stats, time.time(), "ONLINE", 0).isNull())
+        limited = {"balance": Decimal(0), "allowance": True, "spend_limit": Decimal(5)}
+        stats = desk_stats([], limited)
+        w.set_data([], stats, limited, "GetVibeAPI", "")
+        self.assertEqual((tile.title, tile.value, tile.sub), ("KEY LIMIT LEFT", "$0.00", "Key limit $5.00"))
+        self.assertNotIn("Balance", tooltip(self.cfg, stats, "ONLINE", 0))
 
     def test_compact_and_empty_error_states(self):
         stamp = time.time()
@@ -110,12 +130,13 @@ class RenderAndUiTests(unittest.TestCase):
         stamp = time.time()
         sample_rows, sample_summary = sample_data(stamp)
         sample_summary["balance"] = Decimal("4.94")
+        sample_summary["account_balance"] = Decimal("4.94")
         sample_summary["prices"] = {
             name: {"input": Decimal("0.0185"), "output": Decimal("0.0629"), "source": "getvibe"}
-            for name in ("deepseek-v4.1-flash-1214-fast", "deepseek-v4.1-flash-1214", "glm-5.3-flash")
+            for name in ("gpt-5.2", "deepseek-v4.1", "claude-sonnet-4.6")
         }
         stats = desk_stats(sample_rows, sample_summary)
-        tip = tooltip(self.cfg, stats, "ONLINE", stamp, "GetVibeAPI", "deepseek-v4.1-flash-1214-fast")
+        tip = tooltip(self.cfg, stats, "ONLINE", stamp, "GetVibeAPI", "gpt-5.2")
         self.assertIn("OpenCode", tip)
         self.assertIn("GetVibeAPI", tip)
         self.assertIn("Balance", tip)
@@ -154,16 +175,16 @@ class RenderAndUiTests(unittest.TestCase):
         rows, summary = sample_data(time.time())
         summary["prices"] = {
             name: {"input": Decimal("0.0185"), "output": Decimal("0.0629"), "source": "getvibe"}
-            for name in ("deepseek-v4.1-flash-1214-fast", "deepseek-v4.1-flash-1214", "glm-5.3-flash")
+            for name in ("gpt-5.2", "deepseek-v4.1", "claude-sonnet-4.6")
         }
         stats = desk_stats(rows, summary)
-        w.set_data(rows, stats, summary, "GetVibeAPI", "deepseek-v4.1-flash-1214-fast")
+        w.set_data(rows, stats, summary, "GetVibeAPI", "gpt-5.2")
         self.assertEqual(w.provider_label.text(), "GetVibeAPI")
         self.assertGreater(w.table.rowCount(), 0)
         self.assertEqual(w.table.columnCount(), 8)
         self.assertTrue(any("/" in (w.table.item(r, 6).text() if w.table.item(r, 6) else "")
                             for r in range(w.table.rowCount())))
-        self.assertEqual(w.stats_bar.values[0], "32")
+        self.assertEqual(w.stats_bar.values[0], "128")
         w.tabs.setCurrentIndex(1)
         self.assertEqual(w.table.rowCount(), 1)
         w.period.setCurrentIndex(1)
