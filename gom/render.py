@@ -2,7 +2,7 @@
 import math
 from datetime import datetime
 
-from PyQt5.QtCore import QBuffer, QIODevice, QLineF, QPointF, QRectF, Qt
+from PyQt5.QtCore import QBuffer, QIODevice, QRectF, Qt
 from PyQt5.QtGui import (
     QColor, QFont, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath,
     QPen,
@@ -17,6 +17,7 @@ SUB = "#9AACC2"
 TRACK = "#2B394A"
 ACCENT = "#55E5AE"
 BLUE = "#83B8FF"
+GOLD = "#F5D263"
 
 
 def font(size, bold=False, family="DejaVu Sans"):
@@ -96,22 +97,14 @@ def bar(p, x, y, w, h, used, color):
         box(p, x + w * i / 10 - 1, y, 2, h, 0, "#101722")
 
 
-def countdown(m, now):
-    if not m:
-        return "—"
-    if m.reset <= now:
-        return "Czekam na API"
-    return clock(m.reset - now)
-
-
-def tray_image(cfg, used, size=64):
-    """Ikona zasobnika: tylko procent zużycia, kolor wg progu."""
+def tray_image(cfg, label, color=None, size=64):
+    """Ikona zasobnika: krótki napis (saldo albo dzisiejsze użycie), kolor wg stanu."""
     img = canvas(size, size)
     p = QPainter(img)
     p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
     if cfg.tile:
         box(p, 0, 0, size, size, size * 0.2, "#111925")
-    label = "—" if used is None else str(used) + ("%" if cfg.sign else "")
+    label = "—" if label is None or label == "" else str(label)
     f = font(max(6, int(size)), True, "DejaVu Sans")
     path = QPainterPath()
     path.addText(0, 0, f, label)
@@ -126,26 +119,45 @@ def tray_image(cfg, used, size=64):
     p.setPen(QPen(QColor("#B0121822"), size * 0.046 / scale,
                   Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     p.drawPath(path)
-    p.fillPath(path, QColor(cfg.color(used)))
+    p.fillPath(path, QColor(color or cfg.green))
     p.end()
     return img
 
 
-def desk_height(cfg):
-    return 507 + (34 + cfg.count * 27 if cfg.count else 0)
+def _metric(stats, key, lang, cost=True):
+    value = stats.get(key) if stats else None
+    if value is None:
+        return "—"
+    if cost:
+        return "$" + usd(value, lang=lang)
+    return compact(int(value), lang)
 
 
-def desk_image(cfg, meters, now, stats, status, last, scale=None):
-    """Rysunek widgetu pulpitu: limity, saldo konta, wydatki (dziś + 7/30 dni), wywołania, modele."""
+def _column_value(stats, key, lang, use_cost):
+    if use_cost:
+        return _metric(stats, key, lang, True)
+    tokens_key = {"today": "tokens_today", "week": "tokens_week", "month": "tokens_month"}.get(key)
+    return _metric(stats, tokens_key, lang, False)
+
+
+def desk_height(cfg, limit_count=0):
+    card_y = 62 + (46 * limit_count + 4 if limit_count else 0)
+    models = (32 + 25 * cfg.count) if cfg.count else 0
+    return card_y + 134 + 10 + 48 + models + 32
+
+
+def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_name="", scale=None):
+    """Rysunek widgetu: saldo (jeśli API je daje), limity (jeśli są), użycie i modele."""
     lang = getattr(cfg, "language", "pl")
+    stats = stats if isinstance(stats, dict) else {}
+    limits = list(stats.get("limits") or [])
     names = meter_names(lang)
-    width, height = 336, desk_height(cfg)
+    width, height = 336, desk_height(cfg, len(limits))
     img = canvas(width, height, scale or cfg.scale)
     p = QPainter(img)
     p.scale(img.width() / width, img.height() / height)
     p.setRenderHint(QPainter.Antialiasing)
 
-    # Tło jest niezależne od tapety; tylko narożniki pozostają przezroczyste.
     grad = QLinearGradient(0, 0, 260, 230)
     grad.setColorAt(0, QColor(cfg.background).lighter(143))
     grad.setColorAt(1, QColor(cfg.background))
@@ -157,145 +169,163 @@ def desk_image(cfg, meters, now, stats, status, last, scale=None):
     def label(x, y, w, h, s, px=12, color=ink, strong=False, right=False):
         text(p, x, y, w, h, s, px, color, strong, right, cfg.font)
 
-    mark(p, 20, 19, 32, cfg.green)
-    label(62, 16, 155, 23, "OpenCode Go", 16, ink, True)
-    label(62, 37, 173, 16, tr(lang, "pool_usage"), 11, sub)
+    mark(p, 20, 18, 32, cfg.green)
+    label(62, 14, 162, 22, provider_name, 15, ink, True)
+    label(62, 35, 173, 15, model_name or tr(lang, "pool_usage"), 10, sub)
     statecol = cfg.green if status == "ONLINE" else cfg.yellow if status == "DEMO" else cfg.orange
     pill = QColor(statecol)
     pill.setAlpha(23)
-    box(p, 230, 22, 85, 25, 11, pill)
-    box(p, 239, 32, 5, 5, 2.5, statecol)
-    text(p, 247, 22, 64, 25, state_label(lang, status), 10, statecol, True, center=True)
+    box(p, 230, 20, 85, 24, 11, pill)
+    box(p, 239, 29, 5, 5, 2.5, statecol)
+    text(p, 247, 19, 64, 24, state_label(lang, status), 10, statecol, True, center=True)
 
-    for i, (key, name) in enumerate(names.items()):
-        y = 67 + 55 * i
-        meter = meters.get(key)
-        used = meter.used if meter and meter.reset > now else None
+    y = 62
+    for item in limits:
+        key = item.get("key")
+        name = names.get(key, key)
+        used = item.get("used")
+        reset = float(item.get("reset") or 0)
+        if reset and reset <= now:
+            used = None
         color = cfg.color(used)
-        label(21, y, 90, 25, name, 13, ink, True)
-        label(112, y, 133, 25, countdown(meter, now), 12, sub, False, True)
-        label(248, y - 1, 67, 26, f"{used}%" if used is not None else "—",
-              17, color, True, True)
-        bar(p, 21, y + 31, 294, 7, used, color)
+        label(21, y, 98, 20, name, 12, ink, True)
+        left_txt = clock(reset - now) if reset > now else "—"
+        label(122, y, 100, 20, left_txt, 10, sub, False, True)
+        label(230, y - 1, 80, 21, f"{used}%" if used is not None else "—",
+              15, color, True, True)
+        bar(p, 21, y + 24, 294, 6, used, color)
+        y += 46
+    card_y = y + (4 if limits else 0)
 
-    # Karta salda konta: dostępne środki z Console oraz faktyczne obciążenia z lokalnej bazy
-    # (dziś/7/30 dni) i mini wykres 7 dni z pulsującym słupkiem.
+    use_cost = bool(stats.get("use_cost"))
     gold = cfg.yellow
-    card = QLinearGradient(21, 226, 315, 360)
+    card = QLinearGradient(21, card_y, 315, card_y + 134)
     card.setColorAt(0, QColor(cfg.background).lighter(178))
     card.setColorAt(1, QColor(cfg.background).lighter(138))
-    box(p, 21, 226, 294, 134, 14, card)
+    box(p, 21, card_y, 294, 134, 14, card)
     p.setPen(QPen(QColor(255, 255, 255, 26), 1))
     p.setBrush(Qt.NoBrush)
-    p.drawRoundedRect(QRectF(21.5, 226.5, 293, 133), 14, 14)
-    label(35, 233, 160, 14, tr(lang, "account_balance"), 9, sub, True)
-    actual = stats.get("actual") if stats else None
-    balance = stats.get("balance") if stats else None
-    available = balance.get("available") if isinstance(balance, dict) else None
-    if available is None and isinstance(balance, dict):
-        available = balance.get("balance")
-    today_spend = actual.get("today") if actual else None
-    week_spend = actual.get("week") if actual else None
-    month_spend = actual.get("month") if actual else None
-    prev_spend = actual.get("prev") if actual else None
-    if actual is not None and today_spend is not None and prev_spend is not None:
-        if prev_spend > 0:
-            pct = (today_spend - prev_spend) * 100 / prev_spend
+    p.drawRoundedRect(QRectF(21.5, card_y + 0.5, 293, 133), 14, 14)
+
+    balance = stats.get("balance")
+    if balance is not None:
+        card_title = tr(lang, "account_balance")
+        main_value = "$" + usd(balance, lang=lang)
+        main_color = gold
+        symbol = "$"
+    elif use_cost:
+        card_title = tr(lang, "usage_today")
+        main_value = "$" + usd(stats.get("today"), lang=lang)
+        main_color = gold
+        symbol = "$"
+    else:
+        card_title = tr(lang, "usage_today")
+        main_value = compact(int(stats.get("tokens_today") or 0), lang)
+        main_color = BLUE
+        symbol = "#"
+    label(35, card_y + 7, 170, 14, card_title, 9, sub, True)
+
+    # Zmiana względem wczoraj: koszt albo tokeny, zależnie od dostępnych danych.
+    today_val = stats.get("today") if use_cost else stats.get("tokens_today")
+    if use_cost:
+        prev_val = stats.get("prev")
+    else:
+        series_tokens = list(stats.get("token_series") or [])
+        prev_val = series_tokens[-2] if len(series_tokens) > 1 else 0
+    if today_val is not None and prev_val is not None:
+        if prev_val and prev_val > 0:
+            pct = (float(today_val - prev_val) * 100.0) / float(prev_val)
             if pct <= -0.5:
                 delta_txt, delta_col = f"▼ {abs(pct):.0f}%", cfg.green
             elif pct >= 0.5:
                 delta_txt, delta_col = f"▲ {abs(pct):.0f}%", cfg.orange
             else:
                 delta_txt, delta_col = "= 0%", sub
-        elif today_spend > 0:
+        elif today_val and today_val > 0:
             delta_txt, delta_col = f"▲ {tr(lang, 'delta_new')}", cfg.orange
         else:
             delta_txt, delta_col = "= 0%", sub
         dpill = QColor(delta_col)
         dpill.setAlpha(26)
-        box(p, 228, 230, 72, 16, 8, dpill)
-        text(p, 228, 230, 72, 16, delta_txt, 8, delta_col, True, center=True)
-    # Moneta z $
-    cx, cy, cr = 49, 266, 12
-    p.setPen(QPen(QColor(gold), 1.8))
-    coin_fill = QColor(gold)
+        box(p, 228, card_y + 4, 72, 16, 8, dpill)
+        text(p, 228, card_y + 4, 72, 16, delta_txt, 8, delta_col, True, center=True)
+
+    cx, cy, cr = 49, card_y + 40, 12
+    p.setPen(QPen(QColor(main_color), 1.8))
+    coin_fill = QColor(main_color)
     coin_fill.setAlpha(30)
     p.setBrush(coin_fill)
     p.drawEllipse(QRectF(cx - cr, cy - cr, cr * 2, cr * 2))
-    p.setPen(QPen(QColor(gold), 1.0))
+    p.setPen(QPen(QColor(main_color), 1.0))
     p.setBrush(Qt.NoBrush)
     p.drawEllipse(QRectF(cx - cr + 3, cy - cr + 3, (cr - 3) * 2, (cr - 3) * 2))
-    text(p, cx - cr, cy - cr, cr * 2, cr * 2, "$", 14, gold, True, center=True, family=cfg.font)
-    balance_txt = "$" + usd(available, lang=lang) if available is not None else "—"
-    label(68, 248, 102, 32, balance_txt, 25, gold, True)
-    label(172, 247, 46, 11, tr(lang, "today"), 8, sub, True)
-    label(172, 258, 46, 17, "$" + usd(today_spend, 2, lang) if today_spend is not None else "—", 10, ink, True)
-    label(217, 247, 45, 11, tr(lang, "days_7"), 8, sub, True)
-    label(217, 258, 45, 17, "$" + usd(week_spend, 2, lang) if week_spend is not None else "—", 10, ink, True)
-    label(262, 247, 46, 11, tr(lang, "days_30"), 8, sub, True)
-    label(262, 258, 46, 17, "$" + usd(month_spend, 2, lang) if month_spend is not None else "—", 10, ink, True)
-    series = list(actual.get("series") or []) if actual else []
-    day_labels = list(actual.get("labels") or []) if actual else []
-    max_spend = max((float(v) for v in series), default=0.0)
+    text(p, cx - cr, cy - cr, cr * 2, cr * 2, symbol, 14, main_color, True,
+         center=True, family=cfg.font)
+    label(68, card_y + 22, 150, 34, main_value, 23, main_color, True)
+    for xpos, key, title_key in ((172, "today", "today"), (217, "week", "days_7"), (262, "month", "days_30")):
+        label(xpos, card_y + 21, 46, 11, tr(lang, title_key), 8, sub, True)
+        val = _column_value(stats, key, lang, use_cost)
+        label(xpos, card_y + 32, 46, 17, val, 10, ink, True)
+
+    series = list(stats.get("series") if use_cost else stats.get("token_series") or [])
+    day_labels = list(stats.get("labels") or [])
+    max_val = max((float(v or 0) for v in series), default=0.0)
+    bar_col = gold if use_cost else BLUE
     for i in range(7):
         sx = 42 + 38 * i
-        box(p, sx, 284, 24, 36, 5, "#1B2A3A")
+        top = card_y + 58
+        box(p, sx, top, 24, 36, 5, "#1B2A3A")
         val = float(series[i]) if i < len(series) else 0.0
-        if val > 0 and max_spend > 0:
-            bh = max(4.0, 36 * val / max_spend)
-            by = 284 + 36 - bh
+        if val > 0 and max_val > 0:
+            bh = max(4.0, 36 * val / max_val)
+            by = top + 36 - bh
             if i == 6:
-                pulse = 0.5 + 0.5 * math.sin((float(now or 0)) * 2 * math.pi)
-                glow = QColor(gold)
+                pulse = 0.5 + 0.5 * math.sin(float(now or 0) * 2 * math.pi)
+                glow = QColor(bar_col)
                 glow.setAlpha(int(42 + 58 * pulse))
                 box(p, sx - 3, by - 3, 30, bh + 3, min(8, (bh + 6) / 2), glow)
-                bar_col = QLinearGradient(sx, by, sx, 320)
-                bar_col.setColorAt(0, QColor(gold).lighter(118))
-                bar_col.setColorAt(1, QColor(gold).darker(115))
-            else:
-                bar_col = QLinearGradient(sx, by, sx, 320)
-                bar_col.setColorAt(0, QColor(BLUE).lighter(112))
-                bar_col.setColorAt(1, QColor(BLUE).darker(115))
-            box(p, sx, by, 24, bh, min(6.0, bh / 2), bar_col)
-        elif i == 6 and max_spend == 0:
-            box(p, sx, 310, 24, 10, 5, QColor(gold).darker(200))
+            grad_bar = QLinearGradient(sx, by, sx, top + 36)
+            grad_bar.setColorAt(0, QColor(bar_col).lighter(118))
+            grad_bar.setColorAt(1, QColor(bar_col).darker(115))
+            box(p, sx, by, 24, bh, min(6.0, bh / 2), grad_bar)
+        elif i == 6 and max_val == 0:
+            box(p, sx, top + 26, 24, 10, 5, QColor(bar_col).darker(200))
         if i < len(day_labels):
             lx = 35 + 38 * i
-            text(p, lx, 323, 38, 11, day_labels[i], 8, gold if i == 6 else sub,
-                 i == 6, center=True, family=cfg.font)
-    box(p, 21, 370, 294, 1, 0, TRACK)
-    label(21, 380, 209, 18, tr(lang, "requests"), 10, sub, True)
-    label(220, 380, 95, 18, tr(lang, "today_utc"), 10, sub, True, True)
-    for i, (name, key, color) in enumerate((
-        (tr(lang, "label_api_agents"), "api", cfg.green),
-        (tr(lang, "label_personal"), "member", BLUE),
-        (tr(lang, "label_tokens"), "tokens", ink),
+            text(p, lx, card_y + 97, 38, 11, day_labels[i], 8,
+                 bar_col if i == 6 else sub, i == 6, center=True, family=cfg.font)
+
+    stats_y = card_y + 134 + 12
+    for i, (title_key, value, color) in enumerate((
+        ("label_requests", number(int(stats.get("calls_today") or 0), lang), ink),
+        ("label_tokens", compact(int(stats.get("tokens_today") or 0), lang), BLUE),
+        ("label_cache", compact(int(stats.get("cache_today") or 0), lang), cfg.green),
     )):
         x = 21 + 101 * i
-        label(x, 408, 95, 18, name, 11, sub)
-        label(x, 426, 95, 24, compact(stats[key], lang) if stats else "—", 15, color, True)
+        label(x, stats_y, 96, 16, tr(lang, title_key), 10, sub, True)
+        label(x, stats_y + 18, 96, 24, value, 15, color, True)
 
-    y = 460
+    y = stats_y + 48
     if cfg.count:
         box(p, 21, y, 294, 1, 0, TRACK)
-        title = tr(lang, "watched") if cfg.watch else tr(lang, "most_used")
-        label(21, y + 9, 225, 20, title, 10, sub, True)
-        label(244, y + 9, 71, 20, tr(lang, "col_count"), 10, sub, True, True)
-        y += 34
-        entries = stats["models"] if stats else {}
-        model_names = cfg.watch or tuple(entries)
+        title = tr(lang, "most_used")
+        label(21, y + 8, 225, 19, title, 10, sub, True)
+        label(244, y + 8, 71, 19, tr(lang, "col_count"), 10, sub, True, True)
+        y += 32
+        entries = stats.get("models") or {}
+        model_names = list(cfg.watch) if cfg.watch else list(entries)
         for i in range(cfg.count):
-            if i < len(model_names) and stats:
+            if i < len(model_names):
                 name = model_names[i]
-                label(21, y, 214, 21, name, 12)
-                label(235, y, 80, 21, number(entries.get(name, 0), lang), 12, ink, True, True)
+                label(21, y, 206, 21, name, 11)
+                label(230, y, 85, 21, number(int(entries.get(name, 0)), lang), 11, ink, True, True)
             elif i == 0:
-                label(21, y, 290, 21,
-                      tr(lang, "no_calls") if stats else tr(lang, "no_report_short"), 12, sub)
-            y += 27
+                label(21, y, 290, 21, tr(lang, "no_calls"), 11, sub)
+            y += 25
     box(p, 21, y + 3, 294, 1, 0, TRACK)
-    label(21, y + 13, 172, 20, tr(lang, "limits_read"), 11, sub)
-    label(197, y + 13, 118, 20,
-          datetime.fromtimestamp(last).strftime("%H:%M:%S") if last else "—", 11, sub, True, True)
+    label(21, y + 11, 172, 19, tr(lang, "api_read"), 10, sub)
+    label(197, y + 11, 118, 19,
+          datetime.fromtimestamp(last).strftime("%H:%M:%S") if last else "—",
+          10, sub, True, True)
     p.end()
     return img

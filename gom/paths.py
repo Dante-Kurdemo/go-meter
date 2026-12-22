@@ -8,8 +8,13 @@ HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "go-meter"
 SETTINGS = CONFIG / "settings.ini"
 KEY_FILE = CONFIG / "api-key"
+KEYS_DIR = CONFIG / "keys"
 AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "autostart/go-meter.desktop"
 STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "go-meter"
+
+# Dane OpenCode (tylko odczyt): konfiguracja dostawców i lokalna baza użycia.
+OPENCODE_CONFIG = Path(os.environ.get("GO_METER_OPENCODE_CONFIG") or (Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "opencode/opencode.json"))
+OPENCODE_DB = Path(os.environ.get("GO_METER_OPENCODE_DB") or (HOME / ".local/share/opencode/opencode.db"))
 
 # Katalog zasobów (settings.ini, conky.conf.in) leży obok pakietu gom/.
 APP_DIR = Path(os.environ.get("GO_METER_HOME") or Path(__file__).resolve().parent.parent)

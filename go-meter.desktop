@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Go Meter
-Comment=Monitor limitów OpenCode Go
+Comment=Uniwersalny monitor zużycia OpenCode
 Exec=go-meter
 Icon=go-meter
 Categories=Utility;Monitor;

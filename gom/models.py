@@ -1,91 +1,47 @@
-"""Modele danych i agregacje raportu. Bez Qt, sieci i zapisu."""
-import fnmatch
-import math
+"""Modele danych i agregacje użycia. Bez Qt, sieci i zapisu."""
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from .constants import NAMES, UTC
+from .constants import UTC
 
 
 def today():
-    """Dzień w UTC, zgodny z podziałem dni w eksporcie OpenCode."""
+    """Dzień w UTC, zgodny z podziałem dni w OpenCode i API dostawców."""
     return datetime.now(UTC).date()
 
 
 @dataclass(frozen=True)
-class Meter:
-    left: int
-    reset: float
-    blocked: bool = False
-
-    def __post_init__(self):
-        if isinstance(self.left, bool) or not isinstance(self.left, int):
-            raise ValueError("Meter.left musi być liczbą całkowitą")
-        if not 0 <= self.left <= 100:
-            raise ValueError("Meter.left poza zakresem 0..100")
-        if not math.isfinite(float(self.reset)):
-            raise ValueError("Meter.reset musi być skończonym czasem")
-
-    @property
-    def used(self):
-        # Widoki używają zużycia; historyczne pole left oznacza pozostałą rezerwę.
-        return 100 - self.left
-
-
-def decode_meter_left(percent, blocked=False):
-    """Zamień procent zużycia z API na zaokrągloną rezerwę."""
-    return 0 if blocked else round(100 - percent)
-
-
-def selected(meters, mode, now):
-    """Wartość procentowa dla zasobnika.
-
-    Dla trybu maximum wymagamy, aby wszystkie trzy okna miały aktualny odczyt;
-    inaczej ikona pokazywałaby niepełny obraz. Dla konkretnego okna wystarczy ono.
-    """
-    if not meters:
-        return None
-    if mode == "maximum":
-        if any(v.reset <= now for v in meters.values()):
-            return None
-        value = max(meters.values(), key=lambda m: m.used)
-    else:
-        value = meters.get(mode)
-        if value is None:
-            return None
-    return value.used if value.reset > now else None
-
-
-@dataclass(frozen=True)
-class Row:
+class Usage:
+    """Zagregowane użycie dla dnia UTC, dostawcy i modelu."""
     day: date
-    kind: str
-    uid: str
-    who: str
     provider: str
     model: str
-    calls: int
-    tin: int
-    tout: int
-    read: int
-    write: int
-    usd: Decimal
+    calls: int = 0
+    tin: int = 0
+    tout: int = 0
+    cached: int = 0
+    cache_write: int = 0
+    reasoning: int = 0
+    usd: Decimal = Decimal(0)
 
     def __post_init__(self):
-        for name in ("calls", "tin", "tout", "read", "write"):
+        for name in ("calls", "tin", "tout", "cached", "cache_write", "reasoning"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise ValueError(f"Row.{name}: wymagana nieujemna liczba całkowita")
+                raise ValueError(f"Usage.{name}: wymagana nieujemna liczba całkowita")
         if not isinstance(self.usd, Decimal) or not self.usd.is_finite() or self.usd < 0:
-            raise ValueError("Row.usd: wymagana nieujemna kwota skończona")
+            raise ValueError("Usage.usd: wymagana nieujemna kwota skończona")
         if not isinstance(self.day, date):
-            raise ValueError("Row.day: wymagana data")
+            raise ValueError("Usage.day: wymagana data")
 
     @property
     def key(self):
-        """Tożsamość wiersza raportu do bezpiecznego scalania dni."""
-        return (self.day, self.kind, self.uid, self.provider, self.model)
+        return (self.day, self.provider, self.model)
+
+    @property
+    def tokens(self):
+        return self.tin + self.tout
 
 
 @dataclass
@@ -93,22 +49,28 @@ class Totals:
     calls: int = 0
     tin: int = 0
     tout: int = 0
-    read: int = 0
-    write: int = 0
+    cached: int = 0
+    cache_write: int = 0
+    reasoning: int = 0
     usd: Decimal = Decimal(0)
 
     def add(self, row):
         self.calls += row.calls
         self.tin += row.tin
         self.tout += row.tout
-        self.read += row.read
-        self.write += row.write
+        self.cached += row.cached
+        self.cache_write += row.cache_write
+        self.reasoning += row.reasoning
         self.usd += row.usd
         return self
 
+    @property
+    def tokens(self):
+        return self.tin + self.tout
+
 
 def group(rows, by="model"):
-    """Grupuj wiersze po atrybucie (model/uid/day/all), malejąco po wywołaniach."""
+    """Grupuj wiersze po atrybucie (model/provider/day/all), malejąco po wywołaniach."""
     sums = {}
     for row in rows:
         key = getattr(row, by) if by != "all" else "all"
@@ -126,46 +88,76 @@ def total(rows):
 def within(rows, days=1, ref=None):
     """Wiersze z ostatnich `days` dni UTC (dziś włącznie)."""
     ref = ref or today()
-    return [row for row in rows if 0 <= (ref - row.day).days < days]
+    return [row for row in rows or [] if 0 <= (ref - row.day).days < days]
 
 
-def account(row, cfg):
-    """Czytelna nazwa konta: alias, nazwa lub typ + końcówka ID."""
-    if row.uid in cfg.aliases:
-        return cfg.aliases[row.uid]
-    label = row.who or ("Agent" if row.kind == "service_account" else "Konto")
-    if cfg.mask and "@" in label:
-        label = label[0] + "•••"
-    suffix = row.uid[-5:] if row.uid else "—"
-    return label + " · " + suffix
+def desk_stats(rows, summary=None, ref=None):
+    """Statystyki dla widgetu, dymka i kafelków dashboardu.
 
-
-def multimedia(name, cfg):
-    """Czy nazwa modelu pasuje do wzorca modeli multimedialnych."""
-    base = str(name).split("/")[-1].lower()
-    return any(fnmatch.fnmatchcase(base, pattern.lower()) for pattern in cfg.media)
-
-
-def desk_stats(rows, actual=None, balance=None):
-    """Statystyki dzisiejsze (UTC) dla widgetu i dymka. None = brak raportu.
-
-    actual to opcjonalny slownik z gom.billing.actual_spend_stats() z faktycznymi
-    obciazeniami konta (poza limitem Go); trafia do stats["actual"].
-    balance to opcjonalny slownik z gom.api.decode_billing() z saldem konta;
-    trafia do stats["balance"].
+    rows to lista Usage dla wybranego dostawcy (z API dostawcy lub lokalnej bazy).
+    summary to słownik adaptera (saldo, limity, koszty dziś/miesiąc).
     """
-    if rows is None:
-        return None
-    ref = today()
-    data = within(rows, 1, ref)
-    sums = total(data)
+    ref = ref or today()
+    rows = list(rows or [])
+    summary = summary if isinstance(summary, dict) else {}
+    data_today = within(rows, 1, ref)
+    data_week = within(rows, 7, ref)
+    data_month = within(rows, 30, ref)
+    t_today, t_week, t_month = total(data_today), total(data_week), total(data_month)
+
+    by_day = {}
+    tokens_by_day = {}
+    for row in rows:
+        by_day[row.day] = by_day.get(row.day, Decimal(0)) + row.usd
+        tokens_by_day[row.day] = tokens_by_day.get(row.day, 0) + row.tokens
+    series, token_series, labels = [], [], []
+    for offset in range(6, -1, -1):
+        day = ref - timedelta(days=offset)
+        series.append(by_day.get(day, Decimal(0)))
+        token_series.append(tokens_by_day.get(day, 0))
+        labels.append(day.strftime("%d"))
+    prev_day = ref - timedelta(days=1)
+    prev = by_day.get(prev_day, Decimal(0))
+
+    today_usd = t_today.usd
+    month_usd = t_month.usd
+    if summary.get("today_cost") is not None:
+        today_usd = summary["today_cost"]
+    if summary.get("month_cost") is not None:
+        month_usd = summary["month_cost"]
+    week_usd = t_week.usd
+    use_cost = (
+        any(r.usd > 0 for r in rows)
+        or bool(summary.get("today_cost") and summary.get("today_cost") > 0)
+        or bool(summary.get("month_cost") and summary.get("month_cost") > 0)
+    )
+    models_week = {name: z.calls for name, z in group(data_week, "model")}
+    models_today = {name: z.calls for name, z in group(data_today, "model")}
+    balance = summary.get("balance")
     return {
-        "api": sum(r.calls for r in data if r.kind == "service_account"),
-        "member": sum(r.calls for r in data if r.kind == "member"),
-        "tokens": sums.tin + sums.tout,
-        "models": {name: values.calls for name, values in group(data)},
-        "actual": actual,
+        "calls_today": t_today.calls,
+        "calls_week": t_week.calls,
+        "calls_month": t_month.calls,
+        "tokens_today": t_today.tokens,
+        "tokens_week": t_week.tokens,
+        "tokens_month": t_month.tokens,
+        "cache_today": t_today.cached,
+        "input_today": t_today.tin,
+        "output_today": t_today.tout,
+        "requests_today_api": summary.get("requests_today"),
+        "models": models_week,
+        "models_today": models_today,
+        "today": today_usd,
+        "prev": prev,
+        "week": week_usd,
+        "month": month_usd,
+        "series": series,
+        "token_series": token_series,
+        "labels": labels,
+        "use_cost": use_cost,
         "balance": balance,
+        "limits": list(summary.get("limits") or []),
+        "spend_limit": summary.get("spend_limit"),
     }
 
 

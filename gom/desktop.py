@@ -6,56 +6,48 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from PyQt5.QtCore import QUrl, Qt
-from PyQt5.QtGui import QDesktopServices, QIcon, QPixmap
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QIcon, QPixmap
 from PyQt5.QtWidgets import (
     QActionGroup, QApplication, QCheckBox, QDialog, QLabel, QLineEdit, QMenu,
     QMessageBox, QPlainTextEdit, QSystemTrayIcon, QVBoxLayout,
 )
 
 from . import paths
-from .format import number, usd
-from .i18n import meter_label, meter_modes, meter_names, state_label, tr
-from .models import selected
-from .render import countdown, desk_image, png, tray_image
+from .format import clock, compact, number, usd
+from .i18n import meter_names, state_label, tr
+from .render import desk_image, png, tray_image
 from .ui import button, label, row
 
 
-def vault(command, token=""):
-    """Systemowy pęk kluczy przez secret-tool; sekret nigdy nie trafia do argv."""
-    if command not in ("store", "lookup", "clear"):
-        return ""
-    exe = shutil.which("secret-tool")
-    if not exe:
-        return ""
-    args = [exe, command]
-    if command == "store":
-        args += ["--label=Go Meter · OpenCode"]
-    args += ["application", "go-meter", "service", "opencode.ai"]
-    try:
-        proc = subprocess.run(
-            args,
-            input=token.encode("utf-8") if command == "store" else None,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=20,
-            check=True,
-        )
-        if command == "lookup":
-            return proc.stdout.decode("utf-8").strip()
-        return "ok"
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return ""
+def key_path(provider_id):
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(provider_id or "default"))
+    return Path(paths.KEYS_DIR) / safe
 
 
-def key_dialog(owner, lang="pl"):
+def save_key(provider_id, token):
+    paths.prepare_private_dir(paths.KEYS_DIR)
+    paths.atomic_write(key_path(provider_id), token.strip().encode("utf-8"), mode=0o600)
+    return key_path(provider_id)
+
+
+def forget_key(provider_id):
+    removed = False
+    for path in (key_path(provider_id), paths.KEY_FILE):
+        if path.exists():
+            path.unlink(missing_ok=True)
+            removed = True
+    return removed
+
+
+def key_dialog(owner, lang="pl", provider_id=""):
     d = QDialog(owner)
     d.setWindowTitle(tr(lang, "key_title"))
     d.setMinimumWidth(440)
     layout = QVBoxLayout(d)
     layout.setContentsMargins(23, 21, 23, 21)
     layout.setSpacing(12)
-    header = label(tr(lang, "key_header"))
+    header = label(tr(lang, "key_header") + (f" · {provider_id}" if provider_id else ""))
     header.setObjectName("brand")
     layout.addWidget(header)
     blurb = label(tr(lang, "key_blurb"))
@@ -66,35 +58,25 @@ def key_dialog(owner, lang="pl"):
     edit.setPlaceholderText(tr(lang, "key_placeholder"))
     layout.addWidget(edit)
     remember = QCheckBox(tr(lang, "key_remember"))
-    remember.setEnabled(bool(shutil.which("secret-tool")))
+    remember.setChecked(True)
     layout.addWidget(remember)
-    info = label(
-        tr(lang, "key_session_only") if remember.isEnabled()
-        else tr(lang, "key_session_mode"), True
-    )
+    info = label(tr(lang, "key_session_only") if remember.isChecked() else tr(lang, "key_session_mode"), True)
+    info.setWordWrap(True)
     layout.addWidget(info)
     foot = row(layout)
-    foot.addWidget(button(
-        "OpenCode Console",
-        lambda: QDesktopServices.openUrl(QUrl("https://opencode.ai/console")),
-    ))
     foot.addStretch()
     foot.addWidget(button(tr(lang, "cancel"), d.reject))
     ok = button(tr(lang, "key_connect"), d.accept, True)
     ok.setDefault(True)
     ok.setEnabled(False)
-    edit.textChanged.connect(
-        lambda t: ok.setEnabled(paths.valid_token(t.strip()))
-    )
+    edit.textChanged.connect(lambda t: ok.setEnabled(paths.valid_token(t.strip())))
     foot.addWidget(ok)
     edit.setFocus()
     if not d.exec_():
-        return ""
+        return "", False
     token = edit.text().strip()
-    if remember.isChecked() and not vault("store", token):
-        QMessageBox.warning(owner, tr(lang, "keyring_title"), tr(lang, "keyring_save_failed"))
     edit.clear()
-    return token
+    return token, remember.isChecked()
 
 
 def desktop_exec_arg(value):
@@ -133,9 +115,7 @@ def configure(app):
     v = QVBoxLayout(d)
     v.setContentsMargins(18, 18, 18, 18)
     v.setSpacing(10)
-    path_label = label(
-        tr(lang, "demo_edits") if app.demo else str(paths.SETTINGS), True
-    )
+    path_label = label(tr(lang, "demo_edits") if app.demo else str(paths.SETTINGS), True)
     path_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
     v.addWidget(path_label)
     editor = QPlainTextEdit()
@@ -161,7 +141,7 @@ def configure(app):
         if QMessageBox.question(
             d, tr(lang, "keyring_title"), tr(lang, "keyring_forget_q"),
         ) == QMessageBox.Yes:
-            msg = tr(lang, "keyring_removed") if vault("clear") else tr(lang, "keyring_not_found")
+            msg = tr(lang, "keyring_removed") if forget_key(app.selected_provider) else tr(lang, "keyring_not_found")
             QMessageBox.information(d, tr(lang, "keyring_title"), msg)
 
     buttons = row(v)
@@ -178,49 +158,82 @@ def configure(app):
     d.exec_()
 
 
-def tooltip(cfg, meters, now, stats, state, stamp):
+def _limit_lines(cfg, stats, lang, now):
+    names = meter_names(lang)
+    lines = []
+    for item in (stats or {}).get("limits") or []:
+        title = names.get(item.get("key"), item.get("key"))
+        reset = float(item.get("reset") or 0)
+        used = item.get("used")
+        if reset and reset <= now:
+            lines.append(f"{title}   —")
+            continue
+        when = datetime.fromtimestamp(reset).strftime("%d.%m %H:%M") if reset else "—"
+        left = clock(reset - now) if reset > now else "—"
+        lines.append(f"{title}   {used}%   ·   {left}   ·   {when}")
+    return lines
+
+
+def _spend_text(stats, lang):
+    if not stats:
+        return "—"
+    if stats.get("use_cost"):
+        today = "$" + usd(stats.get("today"), lang=lang)
+        week = "$" + usd(stats.get("week"), 2, lang)
+        month = "$" + usd(stats.get("month"), 2, lang)
+    else:
+        today = compact(int(stats.get("tokens_today") or 0), lang)
+        week = compact(int(stats.get("tokens_week") or 0), lang)
+        month = compact(int(stats.get("tokens_month") or 0), lang)
+    return (
+        f"{tr(lang, 'today_word')} {today}"
+        f"   ·   {tr(lang, 'days_7_lower')} {week}"
+        f"   ·   {tr(lang, 'days_30_lower')} {month}"
+    )
+
+
+def tooltip(cfg, stats, state, stamp, provider_name="", model_name=""):
     """Zwykły tekst, bo część paneli X11 nie interpretuje HTML."""
     lang = getattr(cfg, "language", "pl")
-    names = meter_names(lang)
-    lines = [
-        f"{tr(lang, 'tooltip_usage')} · {state_label(lang, state)} · {meter_label(lang, cfg.meter)}"
-    ]
-    for k, title in names.items():
-        m = meters.get(k)
-        if not m or m.reset <= now:
-            lines.append(title + "   —")
-            continue
-        dt = datetime.fromtimestamp(m.reset).strftime("%d.%m %H:%M")
-        lines.append(f"{title}   {m.used}%   ·   {tr(lang, 'tooltip_in')} {countdown(m, now)}   ·   {dt}")
-    if stats:
-        balance = stats.get("balance")
-        available = balance.get("available") if isinstance(balance, dict) else None
-        if available is None and isinstance(balance, dict):
-            available = balance.get("balance")
-        lines.append(
-            tr(lang, "tooltip_balance") + "   ·   "
-            + ("$" + usd(available, 2, lang) if available is not None else "—")
-        )
-        actual = stats.get("actual")
-        if actual:
-            spend_line = (
-                f"{tr(lang, 'tooltip_from_account')}   ·   {tr(lang, 'today_word')} ${usd(actual.get('today'), lang=lang)}"
-                f"   ·   {tr(lang, 'days_7_lower')} ${usd(actual.get('week'), 2, lang)}"
-                f"   ·   {tr(lang, 'days_30_lower')} ${usd(actual.get('month'), 2, lang)}"
-            )
-        else:
-            spend_line = (
-                f"{tr(lang, 'tooltip_from_account')}   ·   {tr(lang, 'today_word')} —"
-                f"   ·   {tr(lang, 'days_7_lower')} —   ·   {tr(lang, 'days_30_lower')} —"
-            )
-        lines.append(spend_line)
-        lines.append(tr(
-            lang, "tooltip_today_utc_api",
-            api=number(stats["api"], lang), member=number(stats["member"], lang),
-        ))
+    stats = stats if isinstance(stats, dict) else {}
+    lines = [f"{tr(lang, 'tooltip_title')} · {state_label(lang, state)}"]
+    if provider_name:
+        lines.append(f"{tr(lang, 'tooltip_provider')}   {provider_name}")
+    if model_name:
+        lines.append(f"{tr(lang, 'tooltip_model')}   {model_name}")
+    balance = stats.get("balance")
+    lines.append(
+        tr(lang, "tooltip_balance") + "   ·   "
+        + ("$" + usd(balance, 2, lang) if balance is not None else "—")
+    )
+    lines.append(tr(lang, "tooltip_spend") + "   ·   " + _spend_text(stats, lang))
+    limits = _limit_lines(cfg, stats, lang, stamp)
+    if limits:
+        lines.append(tr(lang, "tooltip_limits"))
+        lines.extend(limits)
+    lines.append(tr(
+        lang, "tooltip_today_utc",
+        calls=number(stats.get("calls_today") or 0, lang),
+        tokens=compact(stats.get("tokens_today") or 0, lang),
+        cache=compact(stats.get("cache_today") or 0, lang),
+    ))
     if stamp:
-        lines.append(f"{tr(lang, 'tooltip_go_read')}   " + datetime.fromtimestamp(stamp).strftime("%H:%M:%S"))
+        lines.append(f"{tr(lang, 'tooltip_read')}   " + datetime.fromtimestamp(stamp).strftime("%H:%M:%S"))
     return "\n".join(lines)
+
+
+def tray_badge(cfg, stats):
+    """Krótki napis i kolor ikony zasobnika."""
+    lang = getattr(cfg, "language", "pl")
+    if not stats:
+        return "—", cfg.secondary
+    balance = stats.get("balance")
+    if balance is not None:
+        digits = 2 if balance < 100 else 0
+        return "$" + usd(balance, digits, lang), cfg.yellow
+    if stats.get("use_cost"):
+        return "$" + usd(stats.get("today"), 2, lang), cfg.green
+    return compact(int(stats.get("tokens_today") or 0), lang), cfg.green
 
 
 class Tray:
@@ -232,14 +245,10 @@ class Tray:
         self.menu = QMenu(app.window)
         self.show_action = self.menu.addAction("", app.window.bring)
         self.refresh_action = self.menu.addAction("", app.refresh)
-        self.meter_menu = self.menu.addMenu("")
-        self.opts = QActionGroup(self.meter_menu)
-        for k in ("maximum", "rolling", "weekly", "monthly"):
-            action = self.meter_menu.addAction(k)
-            action.setCheckable(True)
-            action.setData(k)
-            self.opts.addAction(action)
-        self.opts.triggered.connect(lambda act: app.set_opt("tray", "meter", act.data()))
+        self.provider_menu = self.menu.addMenu("")
+        self.provider_group = QActionGroup(self.provider_menu)
+        self.provider_actions = {}
+        self.provider_sig = None
         self.language_menu = self.menu.addMenu("")
         self.lang_group = QActionGroup(self.language_menu)
         self.lang_actions = {}
@@ -262,15 +271,32 @@ class Tray:
         self.icon_key = None
         self.retranslate(app.cfg)
 
+    def set_providers(self, providers, current):
+        """providers: lista (id, nazwa). current: 'auto' albo ID dostawcy."""
+        sig = (tuple(providers), current)
+        if sig == self.provider_sig:
+            return
+        self.provider_sig = sig
+        self.provider_menu.clear()
+        self.provider_actions = {}
+        for act in list(self.provider_group.actions()):
+            self.provider_group.removeAction(act)
+        lang = getattr(self.app.cfg, "language", "pl")
+        for pid, name in [("auto", tr(lang, "tray_auto"))] + list(providers):
+            action = self.provider_menu.addAction(name if pid == "auto" else f"{name} ({pid})")
+            action.setCheckable(True)
+            action.setData(pid)
+            action.setChecked(pid == (current or "auto"))
+            self.provider_group.addAction(action)
+            self.provider_actions[pid] = action
+        self.provider_group.triggered.connect(lambda act: self.app.set_provider(act.data()))
+
     def retranslate(self, cfg):
         lang = getattr(cfg, "language", "pl")
+        self.provider_sig = None
         self.show_action.setText(tr(lang, "tray_show"))
         self.refresh_action.setText(tr(lang, "refresh"))
-        self.meter_menu.setTitle(tr(lang, "tray_meter_menu"))
-        modes = meter_modes(lang)
-        for action in self.opts.actions():
-            action.setText(modes.get(action.data(), action.data()))
-            action.setChecked(action.data() == cfg.meter)
+        self.provider_menu.setTitle(tr(lang, "tray_provider_menu"))
         self.language_menu.setTitle(tr(lang, "tray_language"))
         for code, action in self.lang_actions.items():
             action.setChecked(code == lang)
@@ -285,27 +311,25 @@ class Tray:
         elif reason == QSystemTrayIcon.MiddleClick:
             self.app.refresh()
 
-    def update(self, cfg, meters, now, stats, state, stamp):
+    def update(self, cfg, stats, state, stamp, provider_name="", model_name=""):
         if not cfg.tray:
             self.obj.hide()
             return
-        value = selected(meters, cfg.meter, now) if state in ("ONLINE", "DEMO") else None
-        key = (value, cfg.meter, cfg.sign, cfg.tile, cfg.color(value))
+        label_txt, color = tray_badge(cfg, stats) if state in ("ONLINE", "DEMO") else ("—", cfg.secondary)
+        key = (label_txt, color, cfg.tile)
         if self.icon_key != key:
-            for action in self.opts.actions():
-                action.setChecked(action.data() == cfg.meter)
             icon = QIcon()
             for px in (16, 20, 22, 24, 32, 48, 64, 96):
-                icon.addPixmap(QPixmap.fromImage(tray_image(cfg, value, px)))
+                icon.addPixmap(QPixmap.fromImage(tray_image(cfg, label_txt, color, px)))
             self.obj.setIcon(icon)
             self.icon_key = key
-        self.obj.setToolTip(tooltip(cfg, meters, now, stats, state, stamp))
+        self.obj.setToolTip(tooltip(cfg, stats, state, stamp, provider_name, model_name))
         if not self.obj.isVisible():
             self.obj.show()
 
     def warn(self, message):
         if self.obj.isVisible() and self.obj.supportsMessages():
-            self.obj.showMessage("OpenCode Go", message, QSystemTrayIcon.Warning, 6500)
+            self.obj.showMessage("Go Meter", message, QSystemTrayIcon.Warning, 6500)
 
 
 def conky_text(cfg, w, h, template_path=None):
@@ -392,12 +416,12 @@ class Desktop:
             except (OSError, subprocess.SubprocessError):
                 self.use_conky = False
 
-    def update(self, meters, now, stats, state, stamp):
+    def update(self, stats, now, state, stamp, provider_name="", model_name=""):
         if self.cfg.mode == "off" or now < self.next:
             return
         cfg = self.cfg
         self.next = int(now) + cfg.repaint
-        image = desk_image(cfg, meters, now, stats, state, stamp)
+        image = desk_image(cfg, stats, now, state, stamp, provider_name, model_name)
         if self.process is not None and self.process.poll() is not None:
             self.process = None
             self.use_conky = False
@@ -408,8 +432,10 @@ class Desktop:
                     paths.atomic_write(
                         self.conf, conky_text(cfg, image.width(), image.height()).encode("utf-8")
                     )
-                    env = dict(os.environ, GO_METER_PNG=str(self.path))
+                    env = dict(os.environ)
+                    env["GO_METER_PNG"] = str(self.path)
                     env.pop("OPENCODE_API_KEY", None)
+                    env.pop("GETVIBE_API_KEY", None)
                     self.process = subprocess.Popen(
                         [self.exe, "-c", str(self.conf)], env=env,
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

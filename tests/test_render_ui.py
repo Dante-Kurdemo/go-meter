@@ -1,4 +1,4 @@
-"""Testy renderowania (offscreen) i widgetu szczegółów."""
+"""Testy renderowania (offscreen), widgetu i integracji UI."""
 import tempfile
 import time
 import unittest
@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import QApplication
 from gom import paths
 from gom.app import sample_data
 from gom.config import Settings
-from gom.desktop import conky_text, desktop_exec_arg, startup, tooltip
+from gom.desktop import conky_text, desktop_exec_arg, startup, tooltip, tray_badge
 from gom.models import desk_stats
 from gom.render import desk_height, desk_image, png, tray_image
 from gom.ui import Dashboard, theme
@@ -21,56 +21,66 @@ class RenderAndUiTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
         theme(cls.app)
-        cls.cfg = Settings.from_text((paths.APP_DIR / "settings.ini").read_text(encoding="utf-8"))
-        cls.meters, cls.data = sample_data(time.time())
+        cls.raw = (paths.APP_DIR / "settings.ini").read_text(encoding="utf-8")
+        cls.cfg = Settings.from_text(cls.raw)
+
+    def stats(self, limits=None):
+        rows, summary = sample_data(time.time())
+        if limits:
+            summary["limits"] = limits
+        return desk_stats(rows, summary)
 
     def test_desk_and_tray(self):
         stamp = time.time()
-        actual = {"available": True, "currency": "USD", "today": Decimal("0.25"), "prev": Decimal("0"),
-                  "week": Decimal("0.25"), "month": Decimal("0.25"),
-                  "series": [Decimal("0")] * 6 + [Decimal("0.25")],
-                  "labels": ["14", "15", "16", "17", "18", "19", "20"], "source": "test"}
-        balance = {"available": Decimal("3.52"), "balance": Decimal("3.52"),
-                   "billing_mode": "prepaid", "mode": "pay-as-you-go",
-                   "currency": "USD", "source": "test"}
-        stats = desk_stats(self.data, actual, balance)
-        self.assertEqual(stats["api"] + stats["member"], 1112)
-        image = desk_image(self.cfg, self.meters, stamp, stats, "DEMO", stamp)
+        stats = self.stats()
+        image = desk_image(self.cfg, stats, stamp, "DEMO", stamp, "GetVibeAPI", "deepseek-v4.1-flash-1214-fast")
         self.assertEqual(image.width(), 336)
         self.assertEqual(image.height(), desk_height(self.cfg))
-        self.assertEqual(desk_height(self.cfg), 622)
+        self.assertEqual(desk_height(self.cfg), 393)
         self.assertTrue(png(image).startswith(b"\x89PNG"))
-        no_models = Settings.from_text(
-            (paths.APP_DIR / "settings.ini").read_text(encoding="utf-8").replace(
-                "top_models = 3", "top_models = 0"
-            )
+        no_models = Settings.from_text(self.raw.replace("top_models = 3", "top_models = 0"))
+        self.assertEqual(
+            desk_image(no_models, stats, stamp, "ONLINE", stamp, "OpenCode", "").height(),
+            desk_height(no_models),
         )
-        self.assertEqual(desk_image(no_models, self.meters, stamp, stats, "ONLINE", stamp).height(), 507)
-        for value in (None, 0, 9, 10, 11, 100):
-            self.assertFalse(tray_image(self.cfg, value, 22).isNull())
+        self.assertEqual(desk_height(no_models), 286)
+        limits = [
+            {"key": k, "used": used, "reset": stamp + 3600, "blocked": False}
+            for k, used in (("rolling", 12), ("weekly", 40), ("monthly", 80))
+        ]
+        lim_stats = self.stats(limits)
+        lim_img = desk_image(self.cfg, lim_stats, stamp, "ONLINE", stamp, "OpenCode Go", "glm-5.3")
+        self.assertEqual(lim_img.height(), desk_height(self.cfg, 3))
+        self.assertEqual(lim_img.height(), 535)
         for scale in (0.65, 0.9, 1.5):
-            scaled = Settings.from_text(
-                (paths.APP_DIR / "settings.ini").read_text(encoding="utf-8").replace(
-                    "scale = 1.0", f"scale = {scale}"
-                )
-            )
-            im = desk_image(scaled, {}, stamp, None, "ŁĄCZĘ", 0)
+            scaled = Settings.from_text(self.raw.replace("scale = 1.0", f"scale = {scale}"))
+            im = desk_image(scaled, {}, stamp, "ŁĄCZENIE", 0, "OpenCode", "")
             self.assertEqual(im.width(), round(336 * scale))
             self.assertEqual(im.height(), round(desk_height(scaled) * scale))
+        for value in ("—", "$5", "$4,94", "144,3 tys."):
+            self.assertFalse(tray_image(self.cfg, value, size=22).isNull())
 
-    def test_conky_and_helpers(self):
-        text = conky_text(self.cfg, 336, 622)
+    def test_cost_fallback_and_badge(self):
+        stamp = time.time()
+        tokens = {"calls_today": 5, "tokens_today": 12000, "cache_today": 0,
+                  "tokens_week": 50000, "tokens_month": 90000, "use_cost": False,
+                  "series": [Decimal(0)] * 6 + [Decimal(1)], "token_series": [0] * 6 + [12000],
+                  "labels": ["1"] * 7, "models": {}, "limits": [], "prev": Decimal(0)}
+        image = desk_image(self.cfg, tokens, stamp, "ONLINE", stamp, "Dostawca X", "")
+        self.assertTrue(png(image).startswith(b"\x89PNG"))
+        self.assertEqual(tray_badge(self.cfg, tokens)[0], "12,0 tys.")
+        self.assertEqual(tray_badge(self.cfg, {"balance": Decimal("4.94")})[0], "$4,94")
+        self.assertEqual(tray_badge(self.cfg, {}), ("—", self.cfg.secondary))
+
+    def test_conky_and_tooltip(self):
+        text = conky_text(self.cfg, 336, 393)
         self.assertNotIn("@", text)
         self.assertIn("minimum_width = 336, maximum_width = 336", text)
-        self.assertIn("minimum_height = 622", text)
+        self.assertIn("minimum_height = 393", text)
         self.assertNotIn("sticky", text)
         self.assertIn("xinerama_head = 0", text)
-        sticky = Settings.from_text(
-            (paths.APP_DIR / "settings.ini").read_text(encoding="utf-8").replace(
-                "# show_only_main_screen = yes", "show_only_main_screen = no"
-            )
-        )
-        sticky_text = conky_text(sticky, 336, 622)
+        sticky = Settings.from_text(self.raw.replace("# show_only_main_screen = yes", "show_only_main_screen = no"))
+        sticky_text = conky_text(sticky, 336, 393)
         self.assertIn("sticky", sticky_text)
         self.assertNotIn("xinerama_head = 0", sticky_text)
         with tempfile.TemporaryDirectory() as tmp:
@@ -78,33 +88,21 @@ class RenderAndUiTests(unittest.TestCase):
             template.write_text("x = @UNKNOWN@", encoding="utf-8")
             with self.assertRaises(ValueError):
                 conky_text(self.cfg, 1, 1, template)
-        tooltip_text = tooltip(self.cfg, self.meters, time.time(),
-                               desk_stats(self.data, None, {"available": Decimal("3.52")}),
-                               "DEMO", time.time())
-        self.assertIn("93%", tooltip_text)
-        self.assertIn("Saldo konta", tooltip_text)
-        self.assertIn("$3,52", tooltip_text)
-        self.assertIn("Z konta", tooltip_text)
-        self.assertNotIn("@", tooltip_text)
-        en = Settings.from_text(
-            (paths.APP_DIR / "settings.ini").read_text(encoding="utf-8").replace(
-                "# language = pl", "language = en"
-            )
-        )
-        en_text = tooltip(en, self.meters, time.time(),
-                          desk_stats(self.data, None, {"available": Decimal("3.52")}),
-                          "DEMO", time.time())
-        self.assertIn("Account balance", en_text)
-        self.assertIn("$3.52", en_text)
-        self.assertIn("Go usage", en_text)
         stamp = time.time()
-        en_stats = desk_stats(self.data, None, {"available": Decimal("3.52")})
-        en_image = desk_image(en, self.meters, stamp, en_stats, "DEMO", stamp)
-        self.assertEqual(en_image.width(), 336)
-        self.assertEqual(en_image.height(), desk_height(en))
-        self.assertTrue(png(en_image).startswith(b"\x89PNG"))
-        self.assertEqual(desktop_exec_arg("/home/kai/x"), '"/home/kai/x"')
-        self.assertEqual(desktop_exec_arg("/a b/$x%"), '"/a b/\\$x%%"')
+        stats = desk_stats(sample_data(stamp)[0], {"balance": Decimal("4.94")})
+        tip = tooltip(self.cfg, stats, "ONLINE", stamp, "GetVibeAPI", "deepseek-v4.1-flash-1214-fast")
+        self.assertIn("OpenCode", tip)
+        self.assertIn("GetVibeAPI", tip)
+        self.assertIn("Saldo", tip)
+        self.assertIn("$4,94", tip)
+        self.assertIn("Dziś", tip)
+        en = Settings.from_text(self.raw.replace("# language = pl", "language = en"))
+        tip_en = tooltip(en, stats, "ONLINE", stamp, "GetVibeAPI", "model")
+        self.assertIn("Balance", tip_en)
+        self.assertIn("$4.94", tip_en)
+        self.assertIn("Provider", tip_en)
+        lim = self.stats([{"key": "rolling", "used": 50, "reset": stamp + 1800, "blocked": False}])
+        self.assertIn("50%", tooltip(self.cfg, lim, "ONLINE", stamp, "OpenCode Go", ""))
 
     def test_startup_entry(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -115,33 +113,30 @@ class RenderAndUiTests(unittest.TestCase):
             self.assertEqual(auto.stat().st_mode & 0o777, 0o600)
             startup(False, autostart_path=auto, meter_path="/opt/go meter/meter.py")
             self.assertFalse(auto.exists())
+        self.assertEqual(desktop_exec_arg("/home/user/x"), '"/home/user/x"')
+        self.assertEqual(desktop_exec_arg("/a b/$x%"), '"/a b/\\$x%%"')
 
     def test_dashboard_tabs(self):
         w = Dashboard(self.cfg, True)
-        w.set_rows(self.data)
-        w.meters = self.meters
-        w.update_clock(time.time())
-        for i, count in enumerate([8, 6, 1, 6, 2, 1, 3]):
-            w.tabs.setCurrentIndex(i)
-            self.assertEqual(w.table.rowCount(), count)
-            self.assertFalse(w.grab().isNull())
-        w.tabs.setCurrentIndex(5)
-        w.period.setCurrentIndex(3)
-        self.assertEqual(w.table.rowCount(), 90)
+        self.assertEqual(w.tabs.count(), 3)
+        self.assertEqual(w.tabs.tabText(0), "Modele")
+        self.assertEqual(w.tabs.tabText(1), "Dni")
+        self.assertEqual(w.period.count(), 3)
+        rows, summary = sample_data(time.time())
+        stats = desk_stats(rows, summary)
+        w.set_data(rows, stats, summary, "GetVibeAPI", "deepseek-v4.1-flash-1214-fast")
+        self.assertEqual(w.provider_label.text(), "GetVibeAPI")
+        self.assertGreater(w.table.rowCount(), 0)
+        self.assertEqual(w.stats_bar.values[0], "32")
         w.tabs.setCurrentIndex(1)
-        w.drill(0, 0)
-        self.assertEqual(w.tabs.currentIndex(), 0)
         self.assertEqual(w.table.rowCount(), 1)
+        w.period.setCurrentIndex(1)
+        self.assertEqual(w.table.rowCount(), 7)
+        w.tabs.setCurrentIndex(2)
+        self.assertGreater(w.table.rowCount(), 0)
         w.set_language("en")
         self.assertEqual(w.tabs.tabText(0), "Models")
-        self.assertEqual(w.refresh.text(), "Refresh")
-        self.assertEqual(w.period.itemText(0), "Today · UTC")
-        w.set_language("pl")
-        self.assertEqual(w.tabs.tabText(0), "Modele")
-        w.set_rows(None)
-        self.assertEqual(w.table.rowCount(), 0)
-        w.close()
-        w.deleteLater()
+        self.assertEqual(w.tiles["balance"].title, "BALANCE")
 
 
 if __name__ == "__main__":

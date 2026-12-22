@@ -2,22 +2,18 @@
 import time
 from datetime import datetime
 
-from PyQt5.QtCore import QPointF, QSize, Qt, pyqtSignal
+from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 from PyQt5.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QFrame, QHBoxLayout, QHeaderView,
+    QAbstractItemView, QApplication, QComboBox, QHBoxLayout, QHeaderView,
     QLabel, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QTabBar,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .format import clock, compact, money, number
-from .i18n import METER_KEYS, meter_names, state_label, tr
-from .models import (
-    Totals, account, group, multimedia, today, total, within,
-)
-from .render import (
-    ACCENT, BLUE, FG, SUB, TRACK, bar, box, countdown, font, logo, text,
-)
+from .format import compact, number, usd
+from .i18n import state_label, tr
+from .models import Totals, group, today, total, within
+from .render import ACCENT, BLUE, FG, SUB, TRACK, bar, box, font, logo, text
 
 STYLE = """
 QWidget {background:#0C111A; color:#E9F0F9; font:13px 'DejaVu Sans';}
@@ -56,12 +52,8 @@ QToolTip {color:#EEF6FF;background:#162433; padding:6px; border:1px solid #3D556
 QCheckBox {spacing:8px; padding:4px 0;}
 """
 
-TAB_KEYS = (
-    "tab_models", "tab_api", "tab_app", "tab_multimedia", "tab_costs", "tab_history", "tab_forecast",
-)
-PERIOD_ITEMS = (
-    (1, "period_1"), (7, "period_7"), (30, "period_30"), (90, "period_90"),
-)
+TAB_KEYS = ("tab_models", "tab_days", "tab_costs")
+PERIOD_ITEMS = ((1, "period_1"), (7, "period_7"), (30, "period_30"))
 
 
 def tabs_for(lang):
@@ -109,34 +101,37 @@ def button(s, fn, main=False):
 
 
 class Tile(QWidget):
-    """Karta jednego okna limitów. Wartość zmienia się po odczycie API."""
+    """Karta podsumowania: saldo, dzisiejsze zużycie albo 30 dni."""
 
     def __init__(self, key, lang="pl"):
         super().__init__()
         self.key = key
         self.lang = lang
-        self.setFixedHeight(135)
+        self.setFixedHeight(118)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.m = None
-        self.now = 0.0
+        self.title = ""
+        self.value = "—"
+        self.sub = ""
+        self.fraction = None
         self.color = SUB
+
+    def set_data(self, title, value, sub, color=SUB, fraction=None):
+        self.title, self.value, self.sub = title, value, sub
+        self.color, self.fraction = color, fraction
+        self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w = self.width()
-        box(p, 0, 0, w, 135, 13, "#263446")
-        box(p, 1, 1, w - 2, 133, 12, "#141F2C")
-        text(p, 16, 10, w - 32, 21, meter_names(self.lang)[self.key], 13, FG, True)
-        text(p, w - 114, 10, 98, 21, tr(self.lang, "tile_usage"), 10, SUB, True, True)
-        m = self.m
-        left = m.used if m and m.reset > self.now else None
-        text(p, 14, 32, 115, 41, "—" if left is None else str(left) + "%", 31, self.color, True)
-        text(p, 106, 38, w - 122, 14, tr(self.lang, "tile_reset_in"), 9, SUB, True, True)
-        text(p, 100, 54, w - 116, 19, countdown(m, self.now), 12, FG, True, True)
-        bar(p, 16, 82, w - 32, 8, left, self.color)
-        stamp = datetime.fromtimestamp(m.reset).strftime("%d.%m.%Y  ·  %H:%M") if m else "—"
-        text(p, 16, 100, w - 32, 23, tr(self.lang, "tile_reset") + "   " + stamp, 11, SUB)
+        box(p, 0, 0, w, 118, 13, "#263446")
+        box(p, 1, 1, w - 2, 116, 12, "#141F2C")
+        text(p, 15, 9, w - 30, 18, self.title, 10, SUB, True)
+        text(p, 15, 29, w - 30, 38, self.value, 25, self.color, True)
+        text(p, 15, 68, w - 30, 18, self.sub, 10, SUB)
+        if self.fraction is not None:
+            shown = max(0.0, min(100.0, float(self.fraction)))
+            bar(p, 15, 95, w - 30, 6, shown, self.color)
         p.end()
 
 
@@ -205,10 +200,12 @@ class Dashboard(QWidget):
         self.lang = getattr(cfg, "language", "pl")
         self.tray_ok = False
         self.data = None
-        self.meters = {}
-        self.rates = {}
+        self.stats = None
+        self.summary = {}
+        self.provider_name = "OpenCode"
+        self.model_name = ""
         self.now = time.time()
-        self.setWindowTitle("Go Meter  ·  OpenCode Go" + ("  [DEMO]" if demo else ""))
+        self.setWindowTitle("Go Meter  ·  OpenCode" + ("  [DEMO]" if demo else ""))
         self.setMinimumSize(740, 535)
         screen = QApplication.primaryScreen()
         rect = screen.availableGeometry() if screen else None
@@ -225,7 +222,8 @@ class Dashboard(QWidget):
         brand = label("Go Meter")
         brand.setObjectName("brand")
         head.addWidget(brand)
-        head.addWidget(label("OpenCode Go", True))
+        self.provider_label = label("OpenCode", True)
+        head.addWidget(self.provider_label)
         self.badge = label(state_label(self.lang, "DEMO" if demo else "CONNECTING"))
         head.addWidget(self.badge)
         head.addStretch()
@@ -239,26 +237,21 @@ class Dashboard(QWidget):
         self.settings_btn = button(tr(self.lang, "settings"), self.want_settings.emit)
         head.addWidget(self.settings_btn)
         cards = row(v, 12)
-        self.tiles = {k: Tile(k, self.lang) for k in METER_KEYS}
+        self.tiles = {k: Tile(k, self.lang) for k in ("balance", "today", "month")}
         for tile in self.tiles.values():
             cards.addWidget(tile, 1)
         self.note = label("", True)
         self.note.setWordWrap(True)
         v.addWidget(self.note)
 
-        # Filtry dotyczą raportu workspace; nigdy nie przeliczają wspólnych limitów.
         header = row(v)
         self.activity_title = label(tr(self.lang, "activity"))
         self.activity_title.setObjectName("name")
         header.addWidget(self.activity_title)
         header.addStretch()
-        self.accounts = QComboBox()
-        self.accounts.setMinimumWidth(175)
-        self.accounts.setMaximumWidth(289)
         self.period = QComboBox()
-        for d, key in PERIOD_ITEMS:
-            self.period.addItem(tr(self.lang, key), d)
-        header.addWidget(self.accounts)
+        for days, key in PERIOD_ITEMS:
+            self.period.addItem(tr(self.lang, key), days)
         header.addWidget(self.period)
         self.tabs = QTabBar()
         self.tabs.setExpanding(False)
@@ -266,8 +259,8 @@ class Dashboard(QWidget):
         for name in tabs_for(self.lang):
             self.tabs.addTab(name)
         v.addWidget(self.tabs)
-        self.stats = Stats(self.lang)
-        v.addWidget(self.stats)
+        self.stats_bar = Stats(self.lang)
+        v.addWidget(self.stats_bar)
         self.table = QTableWidget(0, 7)
         self.table.setShowGrid(False)
         self.table.setWordWrap(False)
@@ -280,7 +273,6 @@ class Dashboard(QWidget):
         self.table.verticalHeader().setDefaultSectionSize(34)
         self.delegate = Share(self.table)
         self.table.setItemDelegateForColumn(6, self.delegate)
-        self.table.cellDoubleClicked.connect(self.drill)
         v.addWidget(self.table, 1)
         self.help = label("", True)
         self.help.setWordWrap(True)
@@ -292,9 +284,8 @@ class Dashboard(QWidget):
         self.quit_btn = button(tr(self.lang, "quit"), self.want_exit.emit)
         footer.addWidget(self.quit_btn)
         self.tabs.currentChanged.connect(self.tab_changed)
-        self.accounts.currentIndexChanged.connect(self.render)
         self.period.currentIndexChanged.connect(self.render)
-        self.set_rows(None)
+        self.refresh_tiles()
         self.tab_changed()
 
     def toggle_pin(self):
@@ -318,37 +309,80 @@ class Dashboard(QWidget):
 
     def update_clock(self, now):
         self.now = now
-        for k, tile in self.tiles.items():
-            tile.m = self.meters.get(k)
-            tile.now = now
-            tile.color = self.cfg.color(tile.m.used if tile.m and tile.m.reset > now else None)
-            tile.update()
 
-    def set_rows(self, rows):
+    def set_context(self, provider_name, model_name, summary=None):
+        self.provider_name = provider_name or "OpenCode"
+        self.model_name = model_name or ""
+        self.summary = summary if isinstance(summary, dict) else {}
+        self.provider_label.setText(self.provider_name)
+        if hasattr(self, "setWindowTitle"):
+            title = "Go Meter  ·  " + self.provider_name
+            if self.demo:
+                title += "  [DEMO]"
+            self.setWindowTitle(title)
+
+    def set_data(self, rows, stats, summary=None, provider_name=None, model_name=None):
         self.data = rows
-        self.ids = {r.uid: r for r in rows or []}
-        current = self.accounts.currentData()
-        self.accounts.blockSignals(True)
-        self.accounts.clear()
-        self.accounts.addItem(tr(self.lang, "all_accounts"), "")
-        self.accounts.addItem(tr(self.lang, "all_service"), "service_account")
-        self.accounts.addItem(tr(self.lang, "all_personal"), "member")
-        for uid, r in sorted(self.ids.items(), key=lambda i: i[1].who.lower()):
-            self.accounts.addItem(account(r, self.cfg), uid)
-        index = self.accounts.findData(current)
-        self.accounts.setCurrentIndex(max(0, index))
-        self.accounts.blockSignals(False)
+        self.stats = stats
+        if summary is not None or provider_name is not None:
+            self.set_context(provider_name or self.provider_name,
+                             model_name if model_name is not None else self.model_name,
+                             summary if summary is not None else self.summary)
+        self.refresh_tiles()
         self.render()
+
+    def refresh_tiles(self):
+        lang = self.lang
+        stats = self.stats or {}
+        summary = self.summary or {}
+        use_cost = bool(stats.get("use_cost"))
+        balance = stats.get("balance", summary.get("balance"))
+        limit = stats.get("spend_limit", summary.get("spend_limit"))
+
+        if balance is not None:
+            value = "$" + usd(balance, lang=lang)
+            color = self.cfg.yellow
+            fraction = None
+            sub = self.provider_name
+            if limit is not None and limit > 0:
+                spent = max(0.0, float(limit) - float(balance))
+                fraction = spent * 100.0 / float(limit)
+                sub = tr(lang, "tile_limit", limit="$" + usd(limit, 2, lang))
+                color = self.cfg.color(fraction)
+        else:
+            value = "—"
+            color = SUB
+            fraction = None
+            sub = tr(lang, "tile_no_balance")
+        self.tiles["balance"].set_data(tr(lang, "tile_balance"), value, sub, color, fraction)
+
+        if use_cost:
+            today_val = "$" + usd(stats.get("today"), lang=lang)
+            month_val = "$" + usd(stats.get("month"), 2, lang)
+            today_color = self.cfg.yellow
+            month_color = FG
+        else:
+            today_val = compact(int(stats.get("tokens_today") or 0), lang)
+            month_val = compact(int(stats.get("tokens_month") or 0), lang)
+            today_color = BLUE
+            month_color = BLUE
+        self.tiles["today"].set_data(
+            tr(lang, "tile_today"), today_val,
+            tr(lang, "tile_requests", n=number(int(stats.get("calls_today") or 0), lang)),
+            today_color,
+        )
+        self.tiles["month"].set_data(
+            tr(lang, "tile_month"), month_val,
+            tr(lang, "tile_requests", n=number(int(stats.get("calls_month") or 0), lang)),
+            month_color,
+        )
 
     def set_language(self, lang):
         if lang == self.lang:
             return
         self.lang = lang
-        for tile in self.tiles.values():
-            tile.lang = lang
-            tile.update()
-        self.stats.lang = lang
-        self.stats.update()
+        self.stats_bar.lang = lang
+        self.stats_bar.update()
         self.refresh.setText(tr(lang, "refresh"))
         self.pin.setText(tr(lang, "pin"))
         self.pin.setToolTip(tr(lang, "pin_tip"))
@@ -359,25 +393,13 @@ class Dashboard(QWidget):
             self.period.setItemText(idx, tr(lang, key))
         for idx, name in enumerate(tabs_for(lang)):
             self.tabs.setTabText(idx, name)
-        self.set_rows(self.data)
+        self.refresh_tiles()
+        self.render(reset=True)
 
     def tab_changed(self, *args):
         i = self.tabs.currentIndex()
-        self.accounts.setEnabled(i not in (1, 2, 6))
-        self.accounts.setVisible(i not in (1, 2, 6))
-        self.period.setVisible(i != 6)
-        self.stats.setVisible(i != 6)
         self.help.setText(tr(self.lang, f"help_{i}"))
         self.render(reset=True)
-
-    def drill(self, n, col):
-        if self.tabs.currentIndex() in (1, 2):
-            item = self.table.item(n, 0)
-            if item is None:
-                return
-            uid = item.data(Qt.UserRole)
-            self.accounts.setCurrentIndex(max(0, self.accounts.findData(uid)))
-            self.tabs.setCurrentIndex(0)
 
     def render(self, *args, reset=False):
         t = self.table
@@ -389,57 +411,42 @@ class Dashboard(QWidget):
         try:
             t.setSortingEnabled(False)
             t.clearContents()
-            if i == 6:
-                self.show_rates()
-                return
             lang = self.lang
             t.setColumnCount(7)
             t.setHorizontalHeaderLabels([
-                (tr(lang, "col_account") if i in (1, 2) else tr(lang, "col_day") if i == 5 else tr(lang, "col_model")),
+                tr(lang, "col_day") if i == 1 else tr(lang, "col_model"),
                 tr(lang, "col_requests"), tr(lang, "col_input"), tr(lang, "col_output"),
-                "Cache R", "USD", tr(lang, "col_share"),
+                tr(lang, "col_cache"), tr(lang, "col_usd"), tr(lang, "col_share"),
             ])
             header.setSectionResizeMode(QHeaderView.Interactive)
             header.setSectionResizeMode(0, QHeaderView.Stretch)
             header.setMinimumSectionSize(65)
             self.fit_columns()
-            filt = self.accounts.currentData()
-            data = within(self.data or [], self.period.currentData())
-            if i in (1, 2):
-                typ = "member" if i == 2 else "service_account"
-                data = [r for r in data if r.kind == typ]
-            elif filt:
-                data = [r for r in data if filt in (r.uid, r.kind)]
-            if i == 3:
-                data = [r for r in data if multimedia(r.model, self.cfg)]
-            if i == 4:
+            data = within(self.data or [], self.period.currentData() or 1)
+            if i == 2:
                 data = [r for r in data if r.usd > 0]
             s = total(data)
-            self.stats.values = [] if self.data is None else [
-                number(s.calls, lang), compact(s.tin + s.tout, lang),
-                compact(s.read, lang), money(s.usd, lang) + " USD"
-            ]
-            self.stats.update()
-            chunks = group(data, "uid" if i in (1, 2) else "day" if i == 5 else "model")
-            if i == 3 and self.data is not None:
-                existing = {k.split("/")[-1] for k, v in chunks}
-                chunks.extend((k, Totals()) for k in self.cfg.pins if k not in existing)
-            providers = {}
-            for r in data:
-                providers.setdefault(r.model, set()).add(r.provider)
+            if self.data is None:
+                self.stats_bar.values = []
+            else:
+                self.stats_bar.values = [
+                    number(s.calls, lang), compact(s.tokens, lang),
+                    compact(s.cached, lang), "$" + usd(s.usd, lang=lang),
+                ]
+            self.stats_bar.update()
+            chunks = group(data, "day" if i == 1 else "model")
             t.setRowCount(len(chunks))
             for n, (key, z) in enumerate(chunks):
-                row_data = self.ids.get(key)
-                name = (account(row_data, self.cfg) if row_data else str(key)) if i in (1, 2) else str(key)
-                tip = str(key) if i in (1, 2, 5) else name + "  ·  " + ", ".join(sorted(providers.get(key, ())))
+                name = str(key)
+                tip = (key.strftime("%Y-%m-%d") if i == 1 else self.provider_name + "  ·  " + name)
                 first = Item(name, name.casefold(), tip, False)
-                first.setData(Qt.UserRole, key)
                 t.setItem(n, 0, first)
-                for col, val in enumerate((z.calls, z.tin, z.tout, z.read, z.usd), 1):
-                    title = number(val, lang) if col != 5 else (
-                        money(val, lang) if val else ("0.00" if lang == "en" else "0,00")
-                    )
-                    hint = (tr(lang, "cache_write") + number(z.write, lang)) if col == 4 else title
+                for col, val in enumerate((z.calls, z.tin, z.tout, z.cached, z.usd), 1):
+                    if col == 5:
+                        title = usd(val, 2, lang) if val else ("0.00" if lang == "en" else "0,00")
+                    else:
+                        title = number(val, lang)
+                    hint = (tr(lang, "cache_write") + number(z.cache_write, lang)) if col == 4 else title
                     t.setItem(n, col, Item(title, val, hint))
                 frac = z.calls * 100 / max(1, s.calls)
                 sep = "." if lang == "en" else ","
@@ -447,15 +454,17 @@ class Dashboard(QWidget):
                 item.setData(Qt.UserRole, frac)
                 t.setItem(n, 6, item)
             if not chunks:
-                self.help.setText(
-                    (tr(lang, "no_report") if self.data is None else tr(lang, "no_filter"))
-                    + tr(lang, f"help_{i}")
-                )
+                if self.data is None:
+                    self.help.setText(tr(lang, "no_local_db") + tr(lang, f"help_{i}"))
+                elif i == 2:
+                    self.help.setText(tr(lang, "no_filter") + tr(lang, f"help_{i}"))
+                else:
+                    self.help.setText(tr(lang, "no_data") + tr(lang, f"help_{i}"))
             else:
                 self.help.setText(tr(lang, f"help_{i}"))
             t.setSortingEnabled(True)
             t.sortItems(
-                (0 if i == 5 else 5 if i == 4 else 1) if reset or oldcol < 0 else oldcol,
+                (0 if i == 1 else 5 if i == 2 else 1) if reset or oldcol < 0 else oldcol,
                 Qt.DescendingOrder if reset else order,
             )
             t.verticalScrollBar().setValue(0 if reset else scroll)
@@ -468,42 +477,8 @@ class Dashboard(QWidget):
             self.fit_columns()
 
     def fit_columns(self):
-        # Przy małym ekranie koszt oraz udział są ważniejsze niż cache.
         narrow = self.width() < 865
         self.table.setColumnHidden(4, narrow)
         widths = (99, 91, 91, 91, 86, 109) if narrow else (106, 104, 104, 104, 106, 138)
         for col, width in enumerate(widths, 1):
             self.table.setColumnWidth(col, width)
-
-    def show_rates(self):
-        lang = self.lang
-        t = self.table
-        t.setColumnCount(4)
-        t.setHorizontalHeaderLabels([
-            tr(lang, "forecast_limit"), tr(lang, "forecast_usage"),
-            tr(lang, "forecast_rate"), tr(lang, "forecast_at"),
-        ])
-        t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        t.setRowCount(3)
-        for i, (k, name) in enumerate(meter_names(lang).items()):
-            m = self.meters.get(k)
-            rate = self.rates.get(k)
-            msg = tr(lang, "collecting")
-            left = "—"
-            speed = "—"
-            if not m or m.reset <= self.now:
-                msg = tr(lang, "no_reading")
-            else:
-                left = str(m.used) + "%"
-                if not m.left:
-                    msg = tr(lang, "limit_reached")
-                elif rate is not None:
-                    sep = "." if lang == "en" else ","
-                    speed = f"{rate:.2f}".replace(".", sep)
-                    if rate <= 0:
-                        msg = tr(lang, "no_growth")
-                    else:
-                        sec = m.left / rate * 3600
-                        msg = tr(lang, "reset_first") if sec >= m.reset - self.now else tr(lang, "exhausted_in") + clock(sec)
-            for j, value in enumerate((name, left, speed, msg)):
-                t.setItem(i, j, Item(value, value, value, False))

@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import paths
-from .constants import PINS
 
 
 class SettingsError(ValueError):
@@ -25,6 +24,7 @@ class Settings:
     show: bool = True
     top: bool = False
     language: str = "pl"
+    provider: str = "auto"
     show_only_main_screen: bool = True
     mask: bool = True
     tray: bool = True
@@ -50,15 +50,9 @@ class Settings:
     primary: str = "#F1F6FC"
     secondary: str = "#9AACC2"
     aliases: dict = field(default_factory=dict)
-    pins: tuple = PINS
+    pins: tuple = ()
     media: tuple = ()
     watch: tuple = ()
-
-    def __post_init__(self):
-        if not self.media:
-            # Import wewnątrz, aby uniknąć cyklu i ułatwić podmianę w testach.
-            from .constants import IMAGES
-            self.media = IMAGES + self.pins
 
     @classmethod
     def from_text(cls, text):
@@ -118,13 +112,15 @@ class Settings:
                     raise SettingsError(f"{key}: wymagany kolor #RRGGBB")
                 colors[key] = color
             aliases = dict(parser.items("aliases")) if parser.has_section("aliases") else {}
-            pins = parts(opt("models", "pinned", ",".join(PINS)))
-            from .constants import IMAGES
-            media = IMAGES + parts(opt("models", "extra_media", "")) + pins
+            pins = parts(opt("models", "pinned", ""))
+            media = parts(opt("models", "extra_media", "")) + pins
             watch = parts(opt("models", "watch", ""))
             language = opt("monitor", "language", "pl").lower()
             if language not in ("pl", "en"):
                 raise SettingsError("monitor.language: pl, en")
+            provider = opt("monitor", "provider", "auto").strip()
+            if provider != "auto" and not re.fullmatch(r"[A-Za-z0-9_.@/-]{1,80}", provider):
+                raise SettingsError("monitor.provider: auto albo ID dostawcy")
         except ValueError as exc:
             if isinstance(exc, SettingsError):
                 raise
@@ -140,6 +136,7 @@ class Settings:
             show=yes("monitor", "show_on_start"),
             top=yes("monitor", "topmost", False),
             language=language,
+            provider=provider,
             show_only_main_screen=yes("desktop", "show_only_main_screen", True),
             mask=yes("monitor", "hide_emails"),
             tray=yes("tray", "enabled"),
