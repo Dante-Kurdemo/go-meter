@@ -14,11 +14,7 @@ class SettingsError(ValueError):
 
 
 def system_language():
-    """Wybierz język interfejsu z locale systemowego (pl -> polski, reszta -> angielski)."""
-    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
-        value = os.environ.get(key)
-        if value:
-            return "pl" if re.split(r"[_@.-]", value.lower())[0] == "pl" else "en"
+    """Go Meter ships with an English-only interface."""
     return "en"
 
 
@@ -126,9 +122,11 @@ class Settings:
             media = parts(opt("models", "extra_media", "")) + pins
             watch = parts(opt("models", "watch", ""))
             language_mode = opt("monitor", "language", "auto").lower()
-            language = system_language() if language_mode == "auto" else language_mode
-            if language not in ("pl", "en"):
-                raise SettingsError("monitor.language: auto, pl, en")
+            if language_mode == "pl":
+                language_mode = "en"  # backwards compatibility with older configs
+            if language_mode not in ("auto", "en"):
+                raise SettingsError("monitor.language: auto, en")
+            language = "en"
             provider = opt("monitor", "provider", "auto").strip()
             if provider != "auto" and not paths.valid_provider(provider):
                 raise SettingsError("monitor.provider: expected auto or a provider ID")

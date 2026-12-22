@@ -142,13 +142,6 @@ def configure(app):
     provider_box.setCurrentIndex(max(0, provider_box.findData(cfg.provider)))
     form.addRow(tr(lang, "set_provider"), provider_box)
 
-    language_box = QComboBox()
-    language_box.addItem(tr(lang, "language_auto"), "auto")
-    language_box.addItem("Polski", "pl")
-    language_box.addItem("English", "en")
-    language_box.setCurrentIndex(max(0, language_box.findData(cfg.language_mode)))
-    form.addRow(tr(lang, "set_language"), language_box)
-
     network_box = QComboBox()
     for network in ("known", "off", "all"):
         network_box.addItem(tr(lang, "network_" + network), network)
@@ -215,7 +208,6 @@ def configure(app):
     # changed fields so comments and user formatting survive a round trip.
     fields = (
         ("monitor", "provider", "provider", provider_box),
-        ("monitor", "language", "language_mode", language_box),
         ("monitor", "network", "network", network_box),
         ("desktop", "corner", "corner", corner_box),
         ("desktop", "scale", "scale", scale_spin),
@@ -431,16 +423,6 @@ class Tray:
         self.provider_group.triggered.connect(lambda act: self.app.set_provider(act.data()))
         self.provider_actions = {}
         self.provider_sig = None
-        self.language_menu = self.menu.addMenu("")
-        self.lang_group = QActionGroup(self.language_menu)
-        self.lang_actions = {}
-        for code in ("auto", "pl", "en"):
-            action = self.language_menu.addAction(code.upper())
-            action.setCheckable(True)
-            action.setData(code)
-            self.lang_actions[code] = action
-            self.lang_group.addAction(action)
-        self.lang_group.triggered.connect(lambda act: app.set_opt("monitor", "language", act.data()))
         self.main_screen_action = self.menu.addAction("")
         self.main_screen_action.setCheckable(True)
         self.main_screen_action.triggered.connect(
@@ -479,11 +461,6 @@ class Tray:
         self.show_action.setText(tr(lang, "tray_show"))
         self.refresh_action.setText(tr(lang, "refresh"))
         self.provider_menu.setTitle(tr(lang, "tray_provider_menu"))
-        self.language_menu.setTitle(tr(lang, "tray_language"))
-        for code, action in self.lang_actions.items():
-            if code == "auto":
-                action.setText(tr(lang, "language_auto"))
-            action.setChecked(code == cfg.language_mode)
         self.main_screen_action.setText(tr(lang, "tray_only_main_screen"))
         self.main_screen_action.setChecked(bool(getattr(cfg, "show_only_main_screen", True)))
         self.settings_action.setText(tr(lang, "settings"))

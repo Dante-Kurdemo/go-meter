@@ -258,7 +258,11 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
             else:
                 delta_txt, delta_col = "= 0%", sub
         elif today_val and today_val > 0:
-            delta_txt, delta_col = f"▲ {tr(lang, 'delta_new')}", cfg.orange
+            if use_cost:
+                delta_txt = "▲ +$" + usd(today_val, lang=lang)
+            else:
+                delta_txt = "▲ +" + compact(int(today_val), lang)
+            delta_col = cfg.orange
         else:
             delta_txt, delta_col = "= 0%", sub
         dpill = QColor(delta_col)

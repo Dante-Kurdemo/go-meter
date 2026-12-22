@@ -385,7 +385,9 @@ class Monitor:
 
     def _state(self, rows):
         if self.provider_rows is not None or self.snapshot is not None:
-            return "PARTIAL" if self.error or (self.snapshot or {}).get("partial") else "ONLINE"
+            # Częściowe pokrycie lub błąd odczytu są opisane w stopce/dymku,
+            # a nie jako mylący główny status zamiast ONLINE.
+            return "ONLINE"
         if rows is not None:
             return "LOCAL"
         if self.pending or not self.local_issue:
@@ -397,7 +399,7 @@ class Monitor:
         source = stats["usage_source"]
         payload = {
             "usage_source": source or None,
-            "partial": state == "PARTIAL" or bool(stats.get("partial")),
+            "partial": bool(stats.get("partial")),
             "rows_known": known,
             "provider": self.selected_provider,
             "provider_name": self.provider_name,
