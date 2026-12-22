@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Punkt wejścia Go Meter (właściwy kod w pakiecie gom/)."""
+"""Start the Go Meter desktop application."""
 import sys
 
 from gom.app import main

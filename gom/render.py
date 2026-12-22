@@ -137,6 +137,8 @@ def _metric(stats, key, lang, cost=True):
 def _column_value(stats, key, lang, use_cost):
     if use_cost:
         return _metric(stats, key, lang, True)
+    if not stats.get("rows_known", True):
+        return "—"
     tokens_key = {"today": "tokens_today", "week": "tokens_week", "month": "tokens_month"}.get(key)
     return _metric(stats, tokens_key, lang, False)
 
@@ -145,6 +147,8 @@ MODEL_ROW_H = 40
 
 
 def desk_height(cfg, limit_count=0):
+    if getattr(cfg, "compact", False):
+        return 230
     card_y = 62 + (46 * limit_count + 4 if limit_count else 0)
     models = (30 + MODEL_ROW_H * cfg.count) if cfg.count else 0
     return card_y + 134 + 10 + 48 + models + 32
@@ -154,7 +158,8 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
     """Rysunek widgetu: saldo (jeśli API je daje), limity (jeśli są), użycie i modele."""
     lang = getattr(cfg, "language", "pl")
     stats = stats if isinstance(stats, dict) else {}
-    limits = list(stats.get("limits") or [])
+    limits = [] if cfg.compact else list(stats.get("limits") or [])
+    known = stats.get("rows_known", True)
     names = meter_names(lang)
     width, height = 336, desk_height(cfg, len(limits))
     img = canvas(width, height, scale or cfg.scale)
@@ -174,9 +179,10 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
         text(p, x, y, w, h, s, px, color, strong, right, cfg.font)
 
     mark(p, 20, 18, 32, cfg.green)
-    label(62, 14, 162, 22, provider_name, 15, ink, True)
-    label(62, 35, 173, 15, model_name or tr(lang, "pool_usage"), 10, sub)
-    statecol = cfg.green if status == "ONLINE" else cfg.yellow if status == "DEMO" else cfg.orange
+    label(62, 12, 86, 22, "Go Meter", 15, ink, True)
+    label(152, 15, 74, 19, provider_name, 10, BLUE, True)
+    label(62, 34, 173, 15, model_name or tr(lang, "pool_usage"), 10, sub)
+    statecol = cfg.green if status in ("ONLINE", "LOCAL") else cfg.yellow if status == "DEMO" else cfg.orange
     pill = QColor(statecol)
     pill.setAlpha(23)
     box(p, 230, 20, 85, 24, 11, pill)
@@ -212,11 +218,17 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
     p.drawRoundedRect(QRectF(21.5, card_y + 0.5, 293, 133), 14, 14)
 
     balance = stats.get("balance")
+    error_now = bool(stats.get("error"))
     if balance is not None:
         card_title = tr(lang, "account_balance")
         main_value = "$" + usd(balance, lang=lang)
         main_color = gold
         symbol = "$"
+    elif not known and not use_cost:
+        card_title = tr(lang, "card_no_data")
+        main_value = "—"
+        main_color = cfg.orange
+        symbol = "!"
     elif use_cost:
         card_title = tr(lang, "usage_today")
         main_value = "$" + usd(stats.get("today"), lang=lang)
@@ -236,8 +248,8 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
     else:
         series_tokens = list(stats.get("token_series") or [])
         prev_val = series_tokens[-2] if len(series_tokens) > 1 else 0
-    if today_val is not None and prev_val is not None:
-        if prev_val and prev_val > 0:
+    if known and today_val is not None and prev_val is not None and not (error_now and balance is None and not today_val):
+        if prev_val and float(prev_val) > 0:
             pct = (float(today_val - prev_val) * 100.0) / float(prev_val)
             if pct <= -0.5:
                 delta_txt, delta_col = f"▼ {abs(pct):.0f}%", cfg.green
@@ -265,22 +277,44 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
     p.drawEllipse(QRectF(cx - cr + 3, cy - cr + 3, (cr - 3) * 2, (cr - 3) * 2))
     text(p, cx - cr, cy - cr, cr * 2, cr * 2, symbol, 14, main_color, True,
          center=True, family=cfg.font)
-    label(68, card_y + 22, 150, 34, main_value, 23, main_color, True)
+    # Keep a long balance out of the three date columns.
+    size = 23
+    while size > 11 and QFontMetrics(font(size, True, cfg.font)).horizontalAdvance(main_value) > 99:
+        size -= 1
+    label(68, card_y + 22, 99, 34, main_value, size, main_color, True)
     for xpos, key, title_key in ((172, "today", "today"), (217, "week", "days_7"), (262, "month", "days_30")):
-        label(xpos, card_y + 21, 46, 11, tr(lang, title_key), 8, sub, True)
+        label(xpos, card_y + 21, 46, 11, tr(lang, title_key), 9, sub, True)
         val = _column_value(stats, key, lang, use_cost)
         label(xpos, card_y + 32, 46, 17, val, 10, ink, True)
 
-    series = list(stats.get("series") if use_cost else stats.get("token_series") or [])
+    series = list(stats.get("series" if use_cost else "token_series") or [])
     day_labels = list(stats.get("labels") or [])
     max_val = max((float(v or 0) for v in series), default=0.0)
     bar_col = gold if use_cost else BLUE
-    for i in range(7):
+    if max_val <= 0:
+        error = str(stats.get("error") or stats.get("db_message") or "")
+        if error:
+            text(p, 35, card_y + 61, 266, 17, error, 10, cfg.orange, True,
+                 center=True, family=cfg.font)
+            hint = str(stats.get("hint") or "")
+            if hint:
+                text(p, 40, card_y + 79, 256, 14, hint, 9, sub, False,
+                     center=True, family=cfg.font)
+        else:
+            empty_text = "zero_cost" if use_cost and stats.get("calls_week") else "no_usage_7d"
+            text(p, 35, card_y + 69, 266, 15, tr(lang, empty_text), 9, sub,
+                 False, center=True, family=cfg.font)
+        for i in range(7):
+            if i < len(day_labels):
+                lx = 35 + 38 * i
+                text(p, lx, card_y + 97, 38, 11, day_labels[i], 8, sub,
+                     False, center=True, family=cfg.font)
+    for i in range(7 if max_val > 0 else 0):
         sx = 42 + 38 * i
         top = card_y + 58
         box(p, sx, top, 24, 36, 5, "#1B2A3A")
         val = float(series[i]) if i < len(series) else 0.0
-        if val > 0 and max_val > 0:
+        if val > 0:
             bh = max(4.0, 36 * val / max_val)
             by = top + 36 - bh
             if i == 6:
@@ -292,12 +326,24 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
             grad_bar.setColorAt(0, QColor(bar_col).lighter(118))
             grad_bar.setColorAt(1, QColor(bar_col).darker(115))
             box(p, sx, by, 24, bh, min(6.0, bh / 2), grad_bar)
-        elif i == 6 and max_val == 0:
-            box(p, sx, top + 26, 24, 10, 5, QColor(bar_col).darker(200))
         if i < len(day_labels):
             lx = 35 + 38 * i
             text(p, lx, card_y + 97, 38, 11, day_labels[i], 8,
                  bar_col if i == 6 else sub, i == 6, center=True, family=cfg.font)
+
+    def footer(y):
+        box(p, 21, y + 3, 294, 1, 0, TRACK)
+        key = {"local": "local_read", "demo": "tooltip_source_demo"}.get(stats.get("usage_source"), "api_read")
+        title = tr(lang, "note_partial") if stats.get("partial") else tr(lang, key)
+        warning = stats.get("error") or stats.get("db_message")
+        label(21, y + 11, 218, 19, warning or title, 10, cfg.orange if warning or stats.get("partial") else sub)
+        stamp = datetime.fromtimestamp(last).strftime("%H:%M:%S") if last else "—"
+        label(240, y + 11, 75, 19, stamp, 10, sub, True, True)
+
+    if cfg.compact:
+        footer(card_y + 134 + 2)
+        p.end()
+        return img
 
     stats_y = card_y + 134 + 12
     for i, (title_key, value, color) in enumerate((
@@ -307,7 +353,7 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
     )):
         x = 21 + 101 * i
         label(x, stats_y, 96, 16, tr(lang, title_key), 10, sub, True)
-        label(x, stats_y + 18, 96, 24, value, 15, color, True)
+        label(x, stats_y + 18, 96, 24, value if known else "—", 16, color, True)
 
     y = stats_y + 48
     if cfg.count:
@@ -322,8 +368,9 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
         for i in range(cfg.count):
             if i < len(model_names):
                 name = model_names[i]
-                label(21, y, 208, 18, name, 11)
-                label(232, y, 83, 18, number(int(entries.get(name, 0)), lang), 11, ink, True, True)
+                label(21, y, 208, 18, name, 12)
+                count = number(int(entries.get(name, 0)), lang) if known else "—"
+                label(232, y, 83, 18, count, 12, ink, True, True)
                 entry = price_for(prices, name)
                 if entry:
                     price_line = tr(
@@ -333,16 +380,12 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
                     )
                     if entry.get("peak"):
                         price_line += " *"
-                    label(21, y + 17, 294, 15, price_line, 9, sub)
+                    label(21, y + 17, 294, 15, price_line, 10, sub)
                 else:
-                    label(21, y + 17, 294, 15, tr(lang, "price_none"), 9, sub)
+                    label(21, y + 17, 294, 15, tr(lang, "price_none"), 10, sub)
             elif i == 0:
                 label(21, y, 290, 21, tr(lang, "no_calls"), 11, sub)
             y += MODEL_ROW_H
-    box(p, 21, y + 3, 294, 1, 0, TRACK)
-    label(21, y + 11, 172, 19, tr(lang, "api_read"), 10, sub)
-    label(197, y + 11, 118, 19,
-          datetime.fromtimestamp(last).strftime("%H:%M:%S") if last else "—",
-          10, sub, True, True)
+    footer(y)
     p.end()
     return img

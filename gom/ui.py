@@ -11,8 +11,8 @@ from PyQt5.QtWidgets import (
 )
 
 from .format import compact, number, price_short, usd
-from .i18n import state_label, tr
-from .models import Totals, group, price_for, today, total, within
+from .i18n import requests_phrase, state_label, tr
+from .models import group, price_for, today, total, within
 from .render import ACCENT, BLUE, FG, SUB, TRACK, bar, box, font, logo, text
 
 STYLE = """
@@ -21,6 +21,7 @@ QLabel {background:transparent;}
 QLabel[muted="true"] {color:#9AACC2; font-size:11px;}
 QLabel#brand {font:bold 20px 'DejaVu Sans';}
 QLabel#name {font:bold 16px 'DejaVu Sans';}
+QLabel#provider {color:#83B8FF; font-weight:bold; font-size:12px;}
 QPushButton, QComboBox {border:1px solid #2D3B4D; border-radius:7px; padding:7px 12px;
     background:#182331; font-size:12px;}
 QPushButton:hover, QComboBox:hover {background:#233348;border-color:#528577;}
@@ -223,10 +224,11 @@ class Dashboard(QWidget):
         brand.setObjectName("brand")
         head.addWidget(brand)
         self.provider_label = label("OpenCode", True)
-        head.addWidget(self.provider_label)
+        self.provider_label.setObjectName("provider")
+        self.provider_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        head.addWidget(self.provider_label, 1)
         self.badge = label(state_label(self.lang, "DEMO" if demo else "CONNECTING"))
         head.addWidget(self.badge)
-        head.addStretch()
         self.refresh = button(tr(self.lang, "refresh"), self.want_refresh.emit)
         head.addWidget(self.refresh)
         self.pin = button(tr(self.lang, "pin"), self.toggle_pin)
@@ -322,6 +324,13 @@ class Dashboard(QWidget):
             self.setWindowTitle(title)
 
     def set_data(self, rows, stats, summary=None, provider_name=None, model_name=None):
+        # A clock tick shouldn't rebuild the table and discard the user's selection.
+        day = today()
+        if (self.data == rows and self.stats == stats and self.summary == summary
+                and self.provider_name == provider_name and self.model_name == model_name
+                and getattr(self, "_data_day", None) == day):
+            return
+        self._data_day = day
         self.data = rows
         self.stats = stats
         if summary is not None or provider_name is not None:
@@ -336,6 +345,7 @@ class Dashboard(QWidget):
         stats = self.stats or {}
         summary = self.summary or {}
         use_cost = bool(stats.get("use_cost"))
+        known = stats.get("rows_known", False)
         balance = stats.get("balance", summary.get("balance"))
         limit = stats.get("spend_limit", summary.get("spend_limit"))
 
@@ -345,35 +355,33 @@ class Dashboard(QWidget):
             fraction = None
             sub = self.provider_name
             if limit is not None and limit > 0:
-                spent = max(0.0, float(limit) - float(balance))
-                fraction = spent * 100.0 / float(limit)
                 sub = tr(lang, "tile_limit", limit="$" + usd(limit, 2, lang))
-                color = self.cfg.color(fraction)
         else:
             value = "—"
             color = SUB
             fraction = None
-            sub = tr(lang, "tile_no_balance")
+            sub = stats.get("error") or tr(lang, "tile_no_balance")
         self.tiles["balance"].set_data(tr(lang, "tile_balance"), value, sub, color, fraction)
 
         if use_cost:
-            today_val = "$" + usd(stats.get("today"), lang=lang)
-            month_val = "$" + usd(stats.get("month"), 2, lang)
+            today_val = "$" + usd(stats["today"], lang=lang)
+            month_val = "$" + usd(stats["month"], lang=lang) if known else "—"
             today_color = self.cfg.yellow
             month_color = FG
         else:
-            today_val = compact(int(stats.get("tokens_today") or 0), lang)
-            month_val = compact(int(stats.get("tokens_month") or 0), lang)
+            today_val = compact(int(stats.get("tokens_today") or 0), lang) if known else "—"
+            month_val = compact(int(stats.get("tokens_month") or 0), lang) if known else "—"
             today_color = BLUE
             month_color = BLUE
+        unit = "" if use_cost or not known else " · " + tr(lang, "label_tokens_widget")
         self.tiles["today"].set_data(
-            tr(lang, "tile_today"), today_val,
-            tr(lang, "tile_requests", n=number(int(stats.get("calls_today") or 0), lang)),
+            tr(lang, "tile_today") + unit, today_val,
+            requests_phrase(lang, stats["calls_today"]) if known else "",
             today_color,
         )
         self.tiles["month"].set_data(
-            tr(lang, "tile_month"), month_val,
-            tr(lang, "tile_requests", n=number(int(stats.get("calls_month") or 0), lang)),
+            tr(lang, "tile_month") + unit, month_val,
+            requests_phrase(lang, stats["calls_month"]) if known else "",
             month_color,
         )
 
@@ -425,14 +433,14 @@ class Dashboard(QWidget):
             self.fit_columns()
             data = within(self.data or [], self.period.currentData() or 1)
             if i == 2:
-                data = [r for r in data if r.usd > 0]
+                data = [r for r in data if r.usd is not None and r.usd > 0]
             s = total(data)
             if self.data is None:
                 self.stats_bar.values = []
             else:
                 self.stats_bar.values = [
                     number(s.calls, lang), compact(s.tokens, lang),
-                    compact(s.cached, lang), "$" + usd(s.usd, lang=lang),
+                    compact(s.cached, lang), "$" + usd(s.usd, lang=lang) if data and s.usd is not None else "—",
                 ]
             self.stats_bar.update()
             chunks = group(data, "day" if i == 1 else "model")
@@ -445,7 +453,9 @@ class Dashboard(QWidget):
                 t.setItem(n, 0, first)
                 for col, val in enumerate((z.calls, z.tin, z.tout, z.cached, z.usd), 1):
                     if col == 5:
-                        title = usd(val, 2, lang) if val else ("0.00" if lang == "en" else "0,00")
+                        title = usd(val, lang=lang)
+                        if val is None:
+                            val = -1
                     else:
                         title = number(val, lang)
                     hint = (tr(lang, "cache_write") + number(z.cache_write, lang)) if col == 4 else title
@@ -478,7 +488,7 @@ class Dashboard(QWidget):
                 t.setItem(n, 7, item)
             if not chunks:
                 if self.data is None:
-                    self.help.setText(tr(lang, "no_local_db") + tr(lang, f"help_{i}"))
+                    self.help.setText((self.stats or {}).get("db_message") or tr(lang, "no_local_db"))
                 elif i == 2:
                     self.help.setText(tr(lang, "no_filter") + tr(lang, f"help_{i}"))
                 else:
@@ -503,6 +513,6 @@ class Dashboard(QWidget):
         narrow = self.width() < 930
         self.table.setColumnHidden(4, narrow)
         self.table.setColumnHidden(6, self.tabs.currentIndex() == 1)
-        widths = (72, 72, 72, 72, 88, 112, 86) if narrow else (92, 92, 92, 86, 104, 128, 104)
+        widths = (82, 70, 70, 70, 78, 136, 86) if narrow else (92, 92, 92, 86, 104, 148, 104)
         for col, width in enumerate(widths, 1):
             self.table.setColumnWidth(col, width)

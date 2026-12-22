@@ -1,7 +1,5 @@
--- GO METER • szablon okna Conky. Konfiguracja główna: settings.ini.
--- Uruchamia go aplikacja. Nie zmieniamy konfiguracji innych instancji Conky.
--- Wszystkie kolory, liczby i napisy powstają w skin.py w funkcji desk_image.
--- Zmienna środowiskowa wskazuje prywatny plik PNG, nigdy klucz do API.
+-- Private Conky window for Go Meter. Configure the widget in settings.ini.
+-- gom/render.py draws the image. GO_METER_PNG points to the runtime PNG.
 conky.config = {
     background = false,
     update_interval = @INTERVAL@,
@@ -25,5 +23,5 @@ conky.config = {
     draw_borders = false, draw_outline = false, draw_shades = false,
     imlib_cache_size = 0,
 }
--- Opcja -n wyłącza podręczną kopię obrazu. Licznik jest zawsze aktualny.
+-- Disable the image cache so each repaint uses the current PNG.
 conky.text = '${image ' .. os.getenv('GO_METER_PNG') .. ' -p 0,0 -n}'
