@@ -6,6 +6,7 @@ nie trafiają do logów, a przekierowania HTTP nie zmieniają hosta.
 """
 import json
 import math
+import os
 import time
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -13,6 +14,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from . import paths
 from .constants import (
     BILLING, GETVIBE_HOST, GO, MODELS_DEV_CATALOG, NAMES, OPENCODE_CATALOG,
     OPENCODE_HOST, VERSION,
@@ -76,11 +78,23 @@ def decode_getvibe_key_usage(data, provider="getvibe"):
         raw_balance = payload.get("balance_usd", payload.get("balance"))
     if raw_balance is None:
         raise ValueError("Brak salda w odpowiedzi")
+    allowance = payload.get("allowance", False)
+    if not isinstance(allowance, bool):
+        raise ValueError("Invalid GetVibe allowance flag")
+    balance = _decimal(raw_balance, "Niepoprawne saldo")
     summary = {
-        "balance": _decimal(raw_balance, "Niepoprawne saldo"),
+        "balance": balance,
+        "account_balance": None if allowance else balance,
+        "key_balance": balance,
+        "key_remaining": balance if allowance else None,
+        "key_allowance": allowance,
         "currency": str(payload.get("currency") or "USD"),
         "source": "getvibe",
         "requests_today": None,
+        # GetVibeAPI with a key spend limit returns the key's remaining
+        # allowance in balanceUsd, not the account balance (allowance=true).
+        "allowance": allowance,
+        "balance_kind": "key_allowance" if allowance else "account",
     }
     if payload.get("spendTodayUsd") is not None:
         summary["today_cost"] = _decimal(payload.get("spendTodayUsd"))
@@ -590,6 +604,30 @@ def _with_prices(summary, provider_id, info, lang, timeout, network):
     return summary
 
 
+def _add_getvibe_account_balance(summary, info, token, timeout):
+    """Keep usage and limit data tied to the primary key, even in custom URL mode."""
+    if not summary["key_allowance"]:
+        return
+    trusted_base = _api_base("getvibe", info, "known")
+    if not trusted_base:
+        return
+    account_token = os.environ.get("GETVIBE_ACCOUNT_API_KEY", "").strip()
+    if not account_token and not paths.KEYS_DIR.is_symlink():
+        account_token = paths.read_api_key_file(paths.KEYS_DIR / "getvibe-account")
+    if not valid_token(account_token) or account_token == token:
+        return
+    try:
+        raw = _get_json(_origin(trusted_base) + "/api/key/usage", account_token, timeout)
+        account = decode_getvibe_key_usage(raw)
+    except Exception:
+        # Optional lookup failed. The primary key's allowance is still usable.
+        return
+    if account["account_balance"] is None or account["currency"] != summary["currency"]:
+        return
+    summary.update(account_balance=account["balance"], balance=account["balance"],
+                   balance_kind="account", allowance=False)
+
+
 def fetch_provider_snapshot(provider_id, info=None, lang="pl", timeout=15, ref=None, network="known"):
     """Pobierz saldo/limity i (gdy API je daje) użycie dla dostawcy.
 
@@ -620,7 +658,7 @@ def fetch_provider_snapshot(provider_id, info=None, lang="pl", timeout=15, ref=N
         try:
             raw = _get_json(origin + "/api/key/usage", token, timeout)
             summary = decode_getvibe_key_usage(raw, pid)
-            summary["source"] = "getvibe"
+            _add_getvibe_account_balance(summary, info, token, timeout)
         except Exception as exc:
             note(exc)
         try:

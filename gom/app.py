@@ -43,24 +43,38 @@ def display_name(provider_id, info=None):
 
 
 def sample_data(now, lang="pl"):
-    """Przykładowe dane żyją tylko w pamięci, bez HTTP i bez zapisu."""
+    """Sample data lives only in memory, without HTTP or writes."""
     rows = []
-    names = ["deepseek-v4.1-flash-1214-fast", "deepseek-v4.1-flash-1214", "glm-5.3-flash"]
+    names = ["gpt-5.2", "deepseek-v4.1", "claude-sonnet-4.6"]
     ref = today()
     prices = {
-        model: {
-            "input": Decimal("0.60") * rate,
-            "output": Decimal("2.40") * rate,
-            "cache_read": Decimal("0.06") * rate,
+        "gpt-5.2": {
+            "input": Decimal("1.25"), "output": Decimal("10.00"), "cache_read": Decimal("0.125"),
             "currency": "USD", "unit": "1M", "source": "demo",
-        } for rate, model in enumerate(names, 1)
+        },
+        "deepseek-v4.1": {
+            "input": Decimal("0.28"), "output": Decimal("0.42"), "cache_read": Decimal("0.028"),
+            "currency": "USD", "unit": "1M", "source": "demo",
+        },
+        "claude-sonnet-4.6": {
+            "input": Decimal("3.00"), "output": Decimal("15.00"), "cache_read": Decimal("0.30"),
+            "currency": "USD", "unit": "1M", "source": "demo",
+        },
     }
+    per_call = {
+        "gpt-5.2": (10000, 2000, 12000),
+        "deepseek-v4.1": (15000, 1500, 18000),
+        "claude-sonnet-4.6": (8000, 2500, 10000),
+    }
+    base_calls = [72, 36, 20]
     for i in range(30):
+        factor = 0.45 + 0.55 * (29 - i) / 29
         for j, model in enumerate(names):
-            calls = max(1, (24 - i) // (j + 2) + (j == 0) * 6)
-            tin = 4200 * calls
-            tout = 310 * calls
-            cached = 2800 * calls
+            calls = max(1, round(base_calls[j] * factor))
+            tin, tout, cached = per_call[model]
+            tin *= calls
+            tout *= calls
+            cached *= calls
             rate = prices[model]
             usd = (rate["input"] * tin + rate["output"] * tout + rate["cache_read"] * cached) / 1_000_000
             rows.append(Usage(
@@ -68,7 +82,13 @@ def sample_data(now, lang="pl"):
                 tin, tout, cached, 0, 90 * calls, usd,
             ))
     summary = {
-        "balance": Decimal("12.50"),
+        "balance": Decimal("42.50"),
+        "account_balance": Decimal("42.50"),
+        "balance_kind": "account",
+        "allowance": False,
+        "key_allowance": True,
+        "key_remaining": Decimal("37.50"),
+        "spend_limit": Decimal("50.00"),
         "today_cost": sum((r.usd for r in rows if r.day == ref), Decimal(0)),
         "month_cost": sum((r.usd for r in rows if r.day.month == ref.month), Decimal(0)),
         "currency": "USD",
@@ -131,7 +151,7 @@ class Monitor:
         self.reset_state()
         if self.demo:
             self.active_pid = "getvibe"
-            self.active_model = "deepseek-v4.1-flash-1214-fast"
+            self.active_model = "gpt-5.2"
             self.providers_cfg = {"getvibe": {"name": "GetVibeAPI"}}
         self.window.tray_ok = self.cfg.tray and QSystemTrayIcon.isSystemTrayAvailable()
         self.tick()
@@ -406,6 +426,11 @@ class Monitor:
             "model": self.model_name,
             "status": state,
             "balance": float(stats["balance"]) if stats.get("balance") is not None else None,
+            "account_balance": float(stats["account_balance"]) if stats.get("account_balance") is not None else None,
+            "key_remaining": float(stats["key_remaining"]) if stats.get("key_remaining") is not None else None,
+            "key_allowance": bool(stats.get("key_allowance", stats.get("allowance", False))),
+            "allowance": bool(stats.get("allowance", False)),
+            "balance_kind": str(stats.get("balance_kind") or "account"),
             "spend_limit": float(stats["spend_limit"]) if stats.get("spend_limit") is not None else None,
             "today_cost": float(stats.get("today")) if stats.get("use_cost") and stats.get("today") is not None else None,
             "month_cost": float(stats.get("month")) if stats.get("use_cost") and stats.get("month") is not None else None,
