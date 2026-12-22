@@ -219,8 +219,18 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
 
     balance = stats.get("balance")
     error_now = bool(stats.get("error"))
+    card_title_px = 9
     if balance is not None:
-        card_title = tr(lang, "account_balance")
+        card_title = tr(lang, "account_allowance" if stats.get("allowance") else "account_balance")
+        key_remaining = stats.get("key_remaining")
+        spend_limit = stats.get("spend_limit")
+        if stats.get("balance_kind") == "account" and key_remaining is not None:
+            card_title = tr(lang, "card_balance_limit" if spend_limit is not None else "card_balance_left",
+                            left="$" + usd(key_remaining, 2, lang),
+                            limit="$" + usd(spend_limit, 2, lang))
+            card_title_px = 8
+        elif stats.get("allowance") and spend_limit is not None:
+            card_title = tr(lang, "card_allowance_limit", limit="$" + usd(spend_limit, 2, lang))
         main_value = "$" + usd(balance, lang=lang)
         main_color = gold
         symbol = "$"
@@ -239,7 +249,7 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
         main_value = compact(int(stats.get("tokens_today") or 0), lang)
         main_color = BLUE
         symbol = "#"
-    label(35, card_y + 7, 170, 14, card_title, 9, sub, True)
+    label(35, card_y + 7, 188, 14, card_title, card_title_px, sub, True)
 
     # Zmiana względem wczoraj: koszt albo tokeny, zależnie od dostępnych danych.
     today_val = stats.get("today") if use_cost else stats.get("tokens_today")

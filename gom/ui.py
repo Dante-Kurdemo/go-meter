@@ -348,20 +348,25 @@ class Dashboard(QWidget):
         known = stats.get("rows_known", False)
         balance = stats.get("balance", summary.get("balance"))
         limit = stats.get("spend_limit", summary.get("spend_limit"))
+        balance_label = "tile_allowance" if stats.get("allowance") else "tile_balance"
 
         if balance is not None:
             value = "$" + usd(balance, lang=lang)
             color = self.cfg.yellow
             fraction = None
             sub = self.provider_name
-            if limit is not None and limit > 0:
+            left = stats.get("key_remaining")
+            if left is not None and not stats.get("allowance"):
+                sub = tr(lang, "tile_key_limit" if limit is not None else "tile_key_left",
+                         left="$" + usd(left, 2, lang), limit="$" + usd(limit, 2, lang))
+            elif limit is not None:
                 sub = tr(lang, "tile_limit", limit="$" + usd(limit, 2, lang))
         else:
             value = "—"
             color = SUB
             fraction = None
             sub = stats.get("error") or tr(lang, "tile_no_balance")
-        self.tiles["balance"].set_data(tr(lang, "tile_balance"), value, sub, color, fraction)
+        self.tiles["balance"].set_data(tr(lang, balance_label), value, sub, color, fraction)
 
         if use_cost:
             today_val = "$" + usd(stats["today"], lang=lang)

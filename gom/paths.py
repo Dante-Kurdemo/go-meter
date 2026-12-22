@@ -43,6 +43,9 @@ def key_path(provider_id):
     name = str(provider_id or "").strip()
     if not valid_provider(name):
         raise ValueError("Invalid provider ID")
+    # The unescaped filename is reserved for the optional balance-only key.
+    if name == "getvibe-account":
+        return KEYS_DIR / "getvibe%2Daccount"
     return KEYS_DIR / quote(name, safe="")
 
 
