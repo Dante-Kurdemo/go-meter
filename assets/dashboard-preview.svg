@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 645" width="1000" height="645" font-family="DejaVu Sans, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#101a2a"/><stop offset="1" stop-color="#0c111a"/></linearGradient>
+  </defs>
+  <rect width="1000" height="645" rx="14" fill="url(#bg)" stroke="#263347"/>
+  <rect x="24" y="20" width="38" height="38" rx="11" fill="#55E5AE"/>
+  <rect x="31" y="39" width="5" height="11" rx="2.5" fill="#10272A"/>
+  <rect x="39" y="31" width="5" height="19" rx="2.5" fill="#10272A"/>
+  <rect x="47" y="36" width="5" height="14" rx="2.5" fill="#10272A"/>
+  <text x="73" y="39" fill="#F1F6FC" font-size="26" font-weight="bold">Go Meter</text>
+  <text x="183" y="38" fill="#83B8FF" font-size="13" font-weight="bold">OpenCode Go</text>
+  <rect x="286" y="23" width="88" height="27" rx="10" fill="#173b31"/>
+  <circle cx="299" cy="36.5" r="3" fill="#55E5AE"/>
+  <text x="345" y="41" fill="#55E5AE" font-size="12" font-weight="bold" text-anchor="middle">ONLINE</text>
+  <g fill="#182331" stroke="#2D3B4D">
+    <rect x="748" y="22" width="88" height="32" rx="8"/><rect x="846" y="22" width="62" height="32" rx="8"/><rect x="918" y="22" width="58" height="32" rx="8"/>
+  </g>
+  <g fill="#E9F0F9" font-size="12" text-anchor="middle">
+    <text x="792" y="42">Refresh</text><text x="877" y="42">Pin</text><text x="947" y="42">Settings</text>
+  </g>
+  <g>
+    <rect x="24" y="78" width="310" height="118" rx="14" fill="#141F2C" stroke="#263446"/>
+    <text x="42" y="100" fill="#9AACC2" font-size="11" font-weight="bold">BALANCE</text>
+    <text x="42" y="140" fill="#F5D263" font-size="30" font-weight="bold">$12.50</text>
+    <text x="42" y="167" fill="#9AACC2" font-size="12">OpenCode Go</text>
+    <rect x="345" y="78" width="310" height="118" rx="14" fill="#141F2C" stroke="#263446"/>
+    <text x="363" y="100" fill="#9AACC2" font-size="11" font-weight="bold">TODAY · UTC</text>
+    <text x="363" y="140" fill="#F5D263" font-size="30" font-weight="bold">$0.42</text>
+    <text x="363" y="167" fill="#9AACC2" font-size="12">128 requests</text>
+    <rect x="666" y="78" width="310" height="118" rx="14" fill="#141F2C" stroke="#263446"/>
+    <text x="684" y="100" fill="#9AACC2" font-size="11" font-weight="bold">30 DAYS</text>
+    <text x="684" y="140" fill="#F1F6FC" font-size="30" font-weight="bold">$8.70</text>
+    <text x="684" y="167" fill="#9AACC2" font-size="12">2 418 requests</text>
+  </g>
+  <text x="24" y="230" fill="#F1F6FC" font-size="18" font-weight="bold">Usage</text>
+  <g fill="#182331" stroke="#2D3B4D"><rect x="812" y="210" width="76" height="30" rx="7"/><rect x="896" y="210" width="80" height="30" rx="7"/></g>
+  <g fill="#E9F0F9" font-size="12"><text x="850" y="230" text-anchor="middle">Today ▾</text><text x="936" y="230" text-anchor="middle">7 days ▾</text></g>
+  <g fill="#A0AFC4" font-size="13">
+    <text x="24" y="271">Models</text><text x="104" y="271">Days</text><text x="168" y="271">Costs</text>
+  </g>
+  <rect x="24" y="279" width="62" height="3" rx="1.5" fill="#55E5AE"/>
+  <text x="24" y="314" fill="#9AACC2" font-size="10" font-weight="bold">REQUESTS</text>
+  <text x="24" y="341" fill="#F1F6FC" font-size="21" font-weight="bold">128</text>
+  <text x="274" y="314" fill="#9AACC2" font-size="10" font-weight="bold">INPUT + OUTPUT</text>
+  <text x="274" y="341" fill="#F1F6FC" font-size="21" font-weight="bold">4,8 mln</text>
+  <text x="524" y="314" fill="#9AACC2" font-size="10" font-weight="bold">CACHE READ</text>
+  <text x="524" y="341" fill="#F1F6FC" font-size="21" font-weight="bold">3,1 mln</text>
+  <text x="774" y="314" fill="#9AACC2" font-size="10" font-weight="bold">COST</text>
+  <text x="774" y="341" fill="#F1F6FC" font-size="21" font-weight="bold">$0.42</text>
+  <rect x="24" y="362" width="952" height="34" fill="#1C2939"/>
+  <g fill="#B4C4D7" font-size="11" font-weight="bold">
+    <text x="34" y="384">Model</text>
+    <text x="432" y="384" text-anchor="end">Requests</text>
+    <text x="536" y="384" text-anchor="end">Input</text>
+    <text x="640" y="384" text-anchor="end">Output</text>
+    <text x="736" y="384" text-anchor="end">Cache R</text>
+    <text x="820" y="384" text-anchor="end">USD</text>
+    <text x="948" y="384" text-anchor="end">Price IN/OUT /1M</text>
+  </g>
+  <g font-size="13" fill="#F1F6FC">
+    <rect x="24" y="396" width="952" height="40" fill="#101823"/>
+    <text x="34" y="422">deepseek-v4.1-flash-fast</text>
+    <g text-anchor="end"><text x="432" y="422">76</text><text x="536" y="422">1 204 880</text><text x="640" y="422">42 115</text><text x="736" y="422">982 400</text><text x="820" y="422">0.31</text><text x="948" y="422">$0.30 / $1.20</text></g>
+    <rect x="24" y="436" width="952" height="40" fill="#131E2B"/>
+    <text x="34" y="462">deepseek-v4.1-flash</text>
+    <g text-anchor="end"><text x="432" y="462">41</text><text x="536" y="462">2 840 100</text><text x="640" y="462">51 220</text><text x="736" y="462">2 100 300</text><text x="820" y="462">0.09</text><text x="948" y="462">$0.15 / $0.60</text></g>
+    <rect x="24" y="476" width="952" height="40" fill="#101823"/>
+    <text x="34" y="502">glm-5.3-flash</text>
+    <g text-anchor="end"><text x="432" y="502">11</text><text x="536" y="502">604 300</text><text x="640" y="502">12 880</text><text x="736" y="502">410 000</text><text x="820" y="502">0.02</text><text x="948" y="502">$0.15 / $0.50</text></g>
+    <rect x="24" y="516" width="952" height="40" fill="#131E2B"/>
+    <text x="34" y="542">deepseek-v4.1-flash-free</text>
+    <g text-anchor="end"><text x="432" y="542">3</text><text x="536" y="542">150 000</text><text x="640" y="542">4 100</text><text x="736" y="542">0</text><text x="820" y="542">0.00</text><text x="948" y="542">$0.00 / $0.00</text></g>
+  </g>
+  <text x="24" y="592" fill="#9AACC2" font-size="11">Requests, tokens and cost by model for the selected provider and period. IN/OUT shows USD per 1M tokens from that provider's price list.</text>
+  <text x="24" y="618" fill="#9AACC2" font-size="11">Conky    /    UTC days • provider from OpenCode</text>
+  <g fill="#182331" stroke="#2D3B4D"><rect x="912" y="600" width="64" height="28" rx="7"/></g>
+  <text x="944" y="619" fill="#E9F0F9" font-size="12" text-anchor="middle">Quit</text>
+</svg>

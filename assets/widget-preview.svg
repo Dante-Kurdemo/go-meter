@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 336 436" width="336" height="436" font-family="DejaVu Sans, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b2740"/><stop offset="1" stop-color="#101722"/></linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#243449"/><stop offset="1" stop-color="#182435"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8dd86"/><stop offset="1" stop-color="#d4ad45"/></linearGradient>
+  </defs>
+  <rect x="1" y="1" width="334" height="434" rx="18" fill="url(#bg)" stroke="#334452"/>
+  <rect x="20" y="18" width="32" height="32" rx="10" fill="#55E5AE"/>
+  <rect x="26" y="34" width="4.5" height="9" rx="2.2" fill="#10272A"/>
+  <rect x="33" y="27" width="4.5" height="16" rx="2.2" fill="#10272A"/>
+  <rect x="40" y="31" width="4.5" height="12" rx="2.2" fill="#10272A"/>
+  <text x="62" y="29" fill="#F1F6FC" font-size="15" font-weight="bold">Go Meter</text>
+  <text x="137" y="29" fill="#83B8FF" font-size="10" font-weight="bold">OpenCode Go</text>
+  <text x="62" y="45" fill="#9AACC2" font-size="10">deepseek-v4.1-flash-fast</text>
+  <rect x="230" y="20" width="85" height="24" rx="11" fill="#173b31"/>
+  <circle cx="241" cy="31.5" r="2.5" fill="#55E5AE"/>
+  <text x="279" y="35" fill="#55E5AE" font-size="10" font-weight="bold" text-anchor="middle">ONLINE</text>
+  <rect x="21" y="62" width="294" height="134" rx="14" fill="url(#card)" stroke="#ffffff" stroke-opacity="0.1"/>
+  <text x="35" y="77" fill="#9AACC2" font-size="9" font-weight="bold">BALANCE</text>
+  <circle cx="49" cy="102" r="12" fill="#F5D263" fill-opacity="0.16" stroke="#F5D263" stroke-width="1.6"/>
+  <text x="49" y="107" fill="#F5D263" font-size="14" font-weight="bold" text-anchor="middle">$</text>
+  <text x="68" y="112" fill="#F5D263" font-size="23" font-weight="bold">$12.50</text>
+  <text x="172" y="78" fill="#9AACC2" font-size="9" font-weight="bold">TODAY</text>
+  <text x="172" y="92" fill="#F1F6FC" font-size="10" font-weight="bold">$0.42</text>
+  <text x="217" y="78" fill="#9AACC2" font-size="9" font-weight="bold">7 DAYS</text>
+  <text x="217" y="92" fill="#F1F6FC" font-size="10" font-weight="bold">$2.18</text>
+  <text x="262" y="78" fill="#9AACC2" font-size="9" font-weight="bold">30 DAYS</text>
+  <text x="262" y="92" fill="#F1F6FC" font-size="10" font-weight="bold">$8.70</text>
+  <g fill="#1B2A3A">
+    <rect x="42" y="120" width="24" height="36" rx="5"/><rect x="80" y="120" width="24" height="36" rx="5"/>
+    <rect x="118" y="120" width="24" height="36" rx="5"/><rect x="156" y="120" width="24" height="36" rx="5"/>
+    <rect x="194" y="120" width="24" height="36" rx="5"/><rect x="232" y="120" width="24" height="36" rx="5"/>
+    <rect x="270" y="120" width="24" height="36" rx="5"/>
+  </g>
+  <g fill="url(#gold)">
+    <rect x="42" y="148" width="24" height="8" rx="4"/><rect x="80" y="143" width="24" height="13" rx="5"/>
+    <rect x="118" y="139" width="24" height="17" rx="6"/><rect x="156" y="145" width="24" height="11" rx="5"/>
+    <rect x="194" y="137" width="24" height="19" rx="6"/><rect x="232" y="141" width="24" height="15" rx="6"/>
+    <rect x="270" y="133" width="24" height="23" rx="6"/>
+  </g>
+  <g fill="#9AACC2" font-size="8" text-anchor="middle">
+    <text x="54" y="170">16</text><text x="92" y="170">17</text><text x="130" y="170">18</text>
+    <text x="168" y="170">19</text><text x="206" y="170">20</text><text x="244" y="170">21</text>
+  </g>
+  <text x="282" y="170" fill="#F5D263" font-size="8" font-weight="bold" text-anchor="middle">22</text>
+  <text x="21" y="218" fill="#9AACC2" font-size="10" font-weight="bold">Calls today</text>
+  <text x="21" y="240" fill="#F1F6FC" font-size="16" font-weight="bold">128</text>
+  <text x="122" y="218" fill="#9AACC2" font-size="10" font-weight="bold">Tokens today</text>
+  <text x="122" y="240" fill="#83B8FF" font-size="16" font-weight="bold">4,8 mln</text>
+  <text x="223" y="218" fill="#9AACC2" font-size="10" font-weight="bold">Cache today</text>
+  <text x="223" y="240" fill="#55E5AE" font-size="16" font-weight="bold">3,1 mln</text>
+  <rect x="21" y="264" width="294" height="1" fill="#2B394A"/>
+  <text x="21" y="283" fill="#9AACC2" font-size="10" font-weight="bold">MOST USED · 7 DAYS</text>
+  <text x="315" y="283" fill="#9AACC2" font-size="10" font-weight="bold" text-anchor="end">COUNT</text>
+  <g>
+    <text x="21" y="305" fill="#F1F6FC" font-size="12">deepseek-v4.1-flash-fast</text>
+    <text x="315" y="305" fill="#F1F6FC" font-size="12" font-weight="bold" text-anchor="end">76</text>
+    <text x="21" y="320" fill="#9AACC2" font-size="10">in $0.30 · out $1.20 / 1M</text>
+    <text x="21" y="345" fill="#F1F6FC" font-size="12">deepseek-v4.1-flash</text>
+    <text x="315" y="345" fill="#F1F6FC" font-size="12" font-weight="bold" text-anchor="end">41</text>
+    <text x="21" y="360" fill="#9AACC2" font-size="10">in $0.15 · out $0.60 / 1M</text>
+    <text x="21" y="385" fill="#F1F6FC" font-size="12">glm-5.3-flash</text>
+    <text x="315" y="385" fill="#F1F6FC" font-size="12" font-weight="bold" text-anchor="end">11</text>
+    <text x="21" y="400" fill="#9AACC2" font-size="10">in $0.15 · out $0.50 / 1M</text>
+  </g>
+  <rect x="21" y="412" width="294" height="1" fill="#2B394A"/>
+  <text x="21" y="428" fill="#9AACC2" font-size="10">API read</text>
+  <text x="315" y="428" fill="#9AACC2" font-size="10" text-anchor="end">12:30:00</text>
+</svg>

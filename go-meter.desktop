@@ -1,14 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Go Meter
-Comment=Uniwersalny monitor zużycia OpenCode
+Comment=Universal OpenCode usage monitor for any provider
 Exec=go-meter
 Icon=go-meter
-Categories=Utility;Monitor;
+Categories=System;Monitor;
 Terminal=false
-StartupNotify=false
+StartupNotify=true
 Actions=Demo;
 
 [Desktop Action Demo]
-Name=Demo bez klucza
+Name=Open demo
 Exec=go-meter --demo
