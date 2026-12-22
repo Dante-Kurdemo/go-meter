@@ -41,6 +41,43 @@ def money(value, lang="pl"):
     return (f"{value:.2f}" if len(s.partition(".")[2]) < 2 else s).replace(".", ",")
 
 
+def price(value, lang="pl"):
+    """Cena za 1M tokenów zwięźle: $0.0185, $0.3099, $2.80 (PL z przecinkiem)."""
+    if value is None:
+        return "—"
+    if not isinstance(value, Decimal):
+        try:
+            value = Decimal(str(value))
+        except Exception:
+            return "—"
+    if not value.is_finite():
+        return "—"
+    a = abs(value)
+    if a == 0:
+        digits = 2
+    elif a >= 1:
+        digits = 2
+    elif a >= Decimal("0.01"):
+        digits = 4
+    else:
+        digits = 5
+    q = value.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
+    s = f"{q:.{digits}f}"
+    whole, _, frac = s.partition(".")
+    frac = frac.rstrip("0")
+    if len(frac) < 2:
+        frac = (frac + "00")[:2]
+    s = whole + "." + frac
+    return s.replace(".", ",") if lang == "pl" else s
+
+
+def price_short(value, lang="pl"):
+    """Cena w USD za 1M tokenów, np. $0,0185."""
+    if value is None:
+        return "—"
+    return "$" + price(value, lang)
+
+
 def usd(value, digits=None, lang="pl"):
     """Kwota USD do widgetu: $0,84 / $26,31 (PL) albo $0.84 / $26.31 (EN)."""
     if value is None:

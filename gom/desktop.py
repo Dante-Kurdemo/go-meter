@@ -14,8 +14,9 @@ from PyQt5.QtWidgets import (
 )
 
 from . import paths
-from .format import clock, compact, number, usd
+from .format import clock, compact, number, price_short, usd
 from .i18n import meter_names, state_label, tr
+from .models import price_for
 from .render import desk_image, png, tray_image
 from .ui import button, label, row
 
@@ -211,6 +212,18 @@ def tooltip(cfg, stats, state, stamp, provider_name="", model_name=""):
     if limits:
         lines.append(tr(lang, "tooltip_limits"))
         lines.extend(limits)
+    prices = stats.get("prices") or {}
+    model_names = list(stats.get("models") or {})
+    priced = [(name, price_for(prices, name)) for name in model_names]
+    priced = [(name, entry) for name, entry in priced if entry]
+    if priced:
+        lines.append(tr(lang, "tooltip_prices"))
+        for name, entry in priced[:3]:
+            suffix = " *" if entry.get("peak") else ""
+            lines.append(
+                f"{name}   in {price_short(entry.get('input'), lang)}"
+                f" · out {price_short(entry.get('output'), lang)} / 1M{suffix}"
+            )
     lines.append(tr(
         lang, "tooltip_today_utc",
         calls=number(stats.get("calls_today") or 0, lang),

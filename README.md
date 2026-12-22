@@ -1,4 +1,4 @@
-# Go Meter 2.0 • Kai • uniwersalny monitor OpenCode
+# Go Meter 2.1 • Kai • uniwersalny monitor OpenCode
 
 Go Meter to widget pulpitu (Conky albo panel Qt) i okno szczegółów pokazujące zużycie OpenCode dla **dowolnych dostawców**: aktywny dostawca jest brany z konfiguracji OpenCode (`model` w `~/.config/opencode/opencode.json`), a użycie z lokalnej bazy OpenCode (`~/.local/share/opencode/opencode.db`). Gdy dostawca udostępnia API salda lub limitów, widget pokazuje też saldo i limity.
 
@@ -7,8 +7,9 @@ Go Meter to widget pulpitu (Conky albo panel Qt) i okno szczegółów pokazując
 - **Saldo** — jeśli dostawca ma znane API salda (GetVibeAPI, OpenCode Go, OpenRouter lub typowe API OpenAI-compatible).
 - **Limity** — jeśli dostawca je udostępnia (np. OpenCode Go: 5 godzin, tydzień, miesiąc).
 - **Dziś / 7 dni / 30 dni** — koszt w USD, gdy dostawca lub OpenCode go zapisuje; w przeciwnym razie liczba tokenów. Mini-wykres 7 dni z pulsującym słupkiem dnia dzisiejszego.
-- **Wywołania, tokeny i cache dziś (UTC)** oraz **najczęściej używane modele z 7 dni**.
-- **Okno szczegółów**: kafelki salda/dzisiaj/30 dni, filtry okresu (dziś, 7, 30 dni), zakładki Modele / Dni / Koszty, sortowanie i udziały procentowe.
+- **Wywołania, tokeny i cache dziś (UTC)** oraz **najczęściej używane modele z 7 dni z ceną IN/OUT za 1M tokenów**.
+- **Ceny modeli** pochodzą wyłącznie z cennika właściwego dostawcy (GetVibeAPI: `GET /v1/pricing` z wariantami tras; OpenCode Go/OpenCode: katalog `models.opencode.ai` z fallbackiem `models.dev`; OpenRouter: `GET /models`). Cennik jest cache'owany 30 minut, a jego błąd nigdy nie psuje salda ani użycia. Brak ceny jest pokazywany jako „—”, bez zgadywania. Modele z mnożnikami godzin szczytu (np. OpenCode Go) mają `*` i opis w dymku.
+- **Okno szczegółów**: kafelki salda/dzisiaj/30 dni, filtry okresu (dziś, 7, 30 dni), zakładki Modele / Dni / Koszty, kolumna CENA IN/OUT, sortowanie i udziały procentowe.
 - **Zasobnik**: ikona z saldem (albo dzisiejszym użyciem), dymek z pełnym podsumowaniem, menu wyboru dostawcy (`Auto (OpenCode)` lub konkretny dostawca), języka PL/EN i „Tylko główny ekran”.
 - Interfejs PL/EN (`language = pl|en`), `show_only_main_screen = yes` (domyślnie widget tylko na głównym pulpicie), skalowanie, kolory i liczba modeli w `settings.ini`.
 
@@ -71,4 +72,4 @@ Testy offline:
 
 ## English
 
-Go Meter 2.0 is a universal Linux desktop monitor for OpenCode usage with any provider. It follows the active provider/model from `~/.config/opencode/opencode.json`, aggregates calls, tokens, cache and recorded cost from the local OpenCode SQLite database, and enhances them with balance/limits when the provider exposes a known API (GetVibeAPI, OpenCode Go, OpenRouter, generic OpenAI-compatible endpoints). The Conky/Qt widget shows balance, today/7/30-day spend or tokens, a 7-day chart, today's calls/tokens/cache and top models. The tray menu lets you switch provider (Auto or explicit ID), language (PL/EN) and main-screen-only mode. The dashboard offers balance/today/30-day tiles, period filters and Models/Days/Costs tabs. Keys are read from `~/.config/go-meter/keys/<id>`, `<ID>_API_KEY`, or OpenCode provider configuration; nothing is written to logs and the monitor only performs read-only requests.
+Go Meter 2.1 is a universal Linux desktop monitor for OpenCode usage with any provider. It follows the active provider/model from `~/.config/opencode/opencode.json`, aggregates calls, tokens, cache and recorded cost from the local OpenCode SQLite database, and enhances them with balance/limits when the provider exposes a known API (GetVibeAPI, OpenCode Go, OpenRouter, generic OpenAI-compatible endpoints). The Conky/Qt widget shows balance, today/7/30-day spend or tokens, a 7-day chart, today's calls/tokens/cache and top models with input/output prices per 1M tokens. Prices come only from the selected provider's own catalog (GetVibeAPI `/v1/pricing`, OpenCode catalog/models.dev for OpenCode Go, OpenRouter `/models`), are cached for 30 minutes and never fall back to another provider's price list; missing prices show as “—” and peak-hour multipliers are marked with `*`. The tray menu lets you switch provider (Auto or explicit ID), language (PL/EN) and main-screen-only mode. The dashboard offers balance/today/30-day tiles, period filters, Models/Days/Costs tabs and a PRICE IN/OUT column. Keys are read from `~/.config/go-meter/keys/<id>`, `<ID>_API_KEY`, or OpenCode provider configuration; nothing is written to logs and the monitor only performs read-only requests.

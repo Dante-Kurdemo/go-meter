@@ -8,8 +8,9 @@ from PyQt5.QtGui import (
     QPen,
 )
 
-from .format import clock, compact, number, usd
+from .format import clock, compact, number, price_short, usd
 from .i18n import meter_names, state_label, tr
+from .models import price_for
 
 INK = "#101722"
 FG = "#F1F6FC"
@@ -140,9 +141,12 @@ def _column_value(stats, key, lang, use_cost):
     return _metric(stats, tokens_key, lang, False)
 
 
+MODEL_ROW_H = 40
+
+
 def desk_height(cfg, limit_count=0):
     card_y = 62 + (46 * limit_count + 4 if limit_count else 0)
-    models = (32 + 25 * cfg.count) if cfg.count else 0
+    models = (30 + MODEL_ROW_H * cfg.count) if cfg.count else 0
     return card_y + 134 + 10 + 48 + models + 32
 
 
@@ -311,17 +315,30 @@ def desk_image(cfg, stats, now, status, last, provider_name="OpenCode", model_na
         title = tr(lang, "most_used")
         label(21, y + 8, 225, 19, title, 10, sub, True)
         label(244, y + 8, 71, 19, tr(lang, "col_count"), 10, sub, True, True)
-        y += 32
+        y += 30
         entries = stats.get("models") or {}
+        prices = stats.get("prices") or {}
         model_names = list(cfg.watch) if cfg.watch else list(entries)
         for i in range(cfg.count):
             if i < len(model_names):
                 name = model_names[i]
-                label(21, y, 206, 21, name, 11)
-                label(230, y, 85, 21, number(int(entries.get(name, 0)), lang), 11, ink, True, True)
+                label(21, y, 208, 18, name, 11)
+                label(232, y, 83, 18, number(int(entries.get(name, 0)), lang), 11, ink, True, True)
+                entry = price_for(prices, name)
+                if entry:
+                    price_line = tr(
+                        lang, "price_per_m",
+                        inp=price_short(entry.get("input"), lang),
+                        out=price_short(entry.get("output"), lang),
+                    )
+                    if entry.get("peak"):
+                        price_line += " *"
+                    label(21, y + 17, 294, 15, price_line, 9, sub)
+                else:
+                    label(21, y + 17, 294, 15, tr(lang, "price_none"), 9, sub)
             elif i == 0:
                 label(21, y, 290, 21, tr(lang, "no_calls"), 11, sub)
-            y += 25
+            y += MODEL_ROW_H
     box(p, 21, y + 3, 294, 1, 0, TRACK)
     label(21, y + 11, 172, 19, tr(lang, "api_read"), 10, sub)
     label(197, y + 11, 118, 19,

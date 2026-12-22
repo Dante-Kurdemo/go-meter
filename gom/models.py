@@ -158,7 +158,24 @@ def desk_stats(rows, summary=None, ref=None):
         "balance": balance,
         "limits": list(summary.get("limits") or []),
         "spend_limit": summary.get("spend_limit"),
+        "prices": dict(summary.get("prices") or {}),
+        "prices_source": str(summary.get("prices_source") or ""),
     }
+
+
+def price_for(prices, model):
+    """Cena modelu z cennika wybranego dostawcy; dopasowanie tylko po pełnym ID."""
+    if not isinstance(prices, dict):
+        return None
+    name = str(model or "")
+    entry = prices.get(name)
+    if isinstance(entry, dict):
+        return entry
+    base = name.split(":", 1)[0]
+    entry = prices.get(base)
+    if isinstance(entry, dict):
+        return entry
+    return None
 
 
 def date_days_ago(days):

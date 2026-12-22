@@ -36,7 +36,7 @@ class RenderAndUiTests(unittest.TestCase):
         image = desk_image(self.cfg, stats, stamp, "DEMO", stamp, "GetVibeAPI", "deepseek-v4.1-flash-1214-fast")
         self.assertEqual(image.width(), 336)
         self.assertEqual(image.height(), desk_height(self.cfg))
-        self.assertEqual(desk_height(self.cfg), 393)
+        self.assertEqual(desk_height(self.cfg), 436)
         self.assertTrue(png(image).startswith(b"\x89PNG"))
         no_models = Settings.from_text(self.raw.replace("top_models = 3", "top_models = 0"))
         self.assertEqual(
@@ -51,7 +51,7 @@ class RenderAndUiTests(unittest.TestCase):
         lim_stats = self.stats(limits)
         lim_img = desk_image(self.cfg, lim_stats, stamp, "ONLINE", stamp, "OpenCode Go", "glm-5.3")
         self.assertEqual(lim_img.height(), desk_height(self.cfg, 3))
-        self.assertEqual(lim_img.height(), 535)
+        self.assertEqual(lim_img.height(), 578)
         for scale in (0.65, 0.9, 1.5):
             scaled = Settings.from_text(self.raw.replace("scale = 1.0", f"scale = {scale}"))
             im = desk_image(scaled, {}, stamp, "ŁĄCZENIE", 0, "OpenCode", "")
@@ -73,14 +73,14 @@ class RenderAndUiTests(unittest.TestCase):
         self.assertEqual(tray_badge(self.cfg, {}), ("—", self.cfg.secondary))
 
     def test_conky_and_tooltip(self):
-        text = conky_text(self.cfg, 336, 393)
+        text = conky_text(self.cfg, 336, 436)
         self.assertNotIn("@", text)
         self.assertIn("minimum_width = 336, maximum_width = 336", text)
-        self.assertIn("minimum_height = 393", text)
+        self.assertIn("minimum_height = 436", text)
         self.assertNotIn("sticky", text)
         self.assertIn("xinerama_head = 0", text)
         sticky = Settings.from_text(self.raw.replace("# show_only_main_screen = yes", "show_only_main_screen = no"))
-        sticky_text = conky_text(sticky, 336, 393)
+        sticky_text = conky_text(sticky, 336, 436)
         self.assertIn("sticky", sticky_text)
         self.assertNotIn("xinerama_head = 0", sticky_text)
         with tempfile.TemporaryDirectory() as tmp:
@@ -89,13 +89,21 @@ class RenderAndUiTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 conky_text(self.cfg, 1, 1, template)
         stamp = time.time()
-        stats = desk_stats(sample_data(stamp)[0], {"balance": Decimal("4.94")})
+        sample_rows, sample_summary = sample_data(stamp)
+        sample_summary["balance"] = Decimal("4.94")
+        sample_summary["prices"] = {
+            name: {"input": Decimal("0.0185"), "output": Decimal("0.0629"), "source": "getvibe"}
+            for name in ("deepseek-v4.1-flash-1214-fast", "deepseek-v4.1-flash-1214", "glm-5.3-flash")
+        }
+        stats = desk_stats(sample_rows, sample_summary)
         tip = tooltip(self.cfg, stats, "ONLINE", stamp, "GetVibeAPI", "deepseek-v4.1-flash-1214-fast")
         self.assertIn("OpenCode", tip)
         self.assertIn("GetVibeAPI", tip)
         self.assertIn("Saldo", tip)
         self.assertIn("$4,94", tip)
         self.assertIn("Dziś", tip)
+        self.assertIn("Ceny / 1M", tip)
+        self.assertIn("out $0,0629", tip)
         en = Settings.from_text(self.raw.replace("# language = pl", "language = en"))
         tip_en = tooltip(en, stats, "ONLINE", stamp, "GetVibeAPI", "model")
         self.assertIn("Balance", tip_en)
@@ -123,10 +131,17 @@ class RenderAndUiTests(unittest.TestCase):
         self.assertEqual(w.tabs.tabText(1), "Dni")
         self.assertEqual(w.period.count(), 3)
         rows, summary = sample_data(time.time())
+        summary["prices"] = {
+            name: {"input": Decimal("0.0185"), "output": Decimal("0.0629"), "source": "getvibe"}
+            for name in ("deepseek-v4.1-flash-1214-fast", "deepseek-v4.1-flash-1214", "glm-5.3-flash")
+        }
         stats = desk_stats(rows, summary)
         w.set_data(rows, stats, summary, "GetVibeAPI", "deepseek-v4.1-flash-1214-fast")
         self.assertEqual(w.provider_label.text(), "GetVibeAPI")
         self.assertGreater(w.table.rowCount(), 0)
+        self.assertEqual(w.table.columnCount(), 8)
+        self.assertTrue(any("/" in (w.table.item(r, 6).text() if w.table.item(r, 6) else "")
+                            for r in range(w.table.rowCount())))
         self.assertEqual(w.stats_bar.values[0], "32")
         w.tabs.setCurrentIndex(1)
         self.assertEqual(w.table.rowCount(), 1)

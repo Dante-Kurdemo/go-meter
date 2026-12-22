@@ -6,6 +6,7 @@ nie trafiają do logów, a przekierowania HTTP nie zmieniają hosta.
 """
 import json
 import math
+import time
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
@@ -13,13 +14,17 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .constants import (
-    BILLING, GETVIBE_HOST, GO, NAMES, OPENCODE_HOST, VERSION,
+    BILLING, GETVIBE_HOST, GO, MODELS_DEV_CATALOG, NAMES, OPENCODE_CATALOG,
+    OPENCODE_HOST, VERSION,
 )
 from .i18n import tr
 from .models import Usage
 from .opencode import provider_key, provider_id_from_model  # noqa: F401 (re-eksport)
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+CATALOG_MAX_BYTES = 16 * 1024 * 1024
+PRICING_TTL = 1800  # ceny zmieniają się rzadko; odświeżaj co 30 minut
+_PRICING_CACHE = {}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -263,6 +268,175 @@ def _subscription_balance(sub_data, usage_data):
     return max(Decimal(0), limit - used)
 
 
+def _price_entry(inp, out, cache_read=None, cache_write=None, source="", peak=False):
+    """Jedna cena modelu w USD za 1M tokenów (None gdy brak ceny wejścia/wyjścia)."""
+    if inp is None or out is None:
+        return None
+    try:
+        input_usd = _decimal(inp, "Niepoprawna cena")
+        output_usd = _decimal(out, "Niepoprawna cena")
+    except ValueError:
+        return None
+    entry = {
+        "input": input_usd,
+        "output": output_usd,
+        "cache_read": None,
+        "cache_write": None,
+        "currency": "USD",
+        "unit": "1M",
+        "source": source,
+    }
+    for key, raw in (("cache_read", cache_read), ("cache_write", cache_write)):
+        if raw is None:
+            continue
+        try:
+            entry[key] = _decimal(raw, "Niepoprawna cena")
+        except ValueError:
+            pass
+    if peak:
+        entry["peak"] = True
+    return entry
+
+
+def decode_getvibe_pricing(data):
+    """Zdekoduj GET /v1/pricing GetVibeAPI (USD za 1M tokenów, warianty tras)."""
+    payload = _loads(data)
+    items = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        raise ValueError("Niepoprawny cennik")
+    prices = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        model = str(item.get("model") or "").strip()
+        if not model:
+            continue
+        variants = item.get("variants") if isinstance(item.get("variants"), list) else []
+        default = None
+        for variant in variants:
+            if not isinstance(variant, dict):
+                continue
+            address = str(variant.get("addressAs") or "").strip()
+            if not address:
+                continue
+            entry = _price_entry(
+                variant.get("inputUsd"), variant.get("outputUsd"),
+                variant.get("cacheReadUsd"), variant.get("cacheWriteUsd"),
+                source="getvibe",
+            )
+            if entry is not None:
+                prices[address] = entry
+            if address == model or variant.get("isDefault"):
+                if default is None or address == model:
+                    default = entry
+        if default is not None:
+            prices.setdefault(model, default)
+        else:
+            pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
+            typical = pricing.get("priceTypical") if isinstance(pricing.get("priceTypical"), dict) else pricing.get("priceFrom")
+            if isinstance(typical, dict):
+                entry = _price_entry(
+                    typical.get("input"), typical.get("output"),
+                    source="getvibe",
+                )
+                if entry is not None:
+                    prices.setdefault(model, entry)
+    if not prices:
+        raise ValueError("Brak cen w odpowiedzi")
+    return prices
+
+
+def _catalog_model_cost(model):
+    """Wyciągnij cenę z wpisu katalogu models.dev albo models.opencode.ai v2."""
+    if not isinstance(model, dict):
+        return None
+    cost = model.get("cost")
+    if not isinstance(cost, dict):
+        return None
+    peak = bool(model.get("multipliers"))
+    text = cost.get("text") if isinstance(cost.get("text"), dict) else None
+    if text is not None:
+        inp = text.get("input")
+        out = text.get("output")
+        input_usd = inp.get("price") if isinstance(inp, dict) else inp
+        output_usd = out.get("price") if isinstance(out, dict) else out
+        cache = inp.get("cache") if isinstance(inp, dict) and isinstance(inp.get("cache"), dict) else {}
+        cache_read = cache.get("read")
+        cache_write = cache.get("write")
+    else:
+        input_usd = cost.get("input")
+        output_usd = cost.get("output")
+        cache_read = cost.get("cache_read")
+        cache_write = cost.get("cache_write")
+    return _price_entry(input_usd, output_usd, cache_read, cache_write, source="opencode", peak=peak)
+
+
+def decode_catalog_pricing(data, provider_id="opencode-go"):
+    """Zdekoduj katalog modeli (models.opencode.ai v2 lub models.dev)."""
+    payload = _loads(data)
+    if not isinstance(payload, dict):
+        raise ValueError("Niepoprawny katalog")
+    candidates = [provider_id]
+    if provider_id in ("opencode-go", "opencode"):
+        candidates += ["opencode-go", "opencode"]
+    provider = None
+    for candidate in candidates:
+        item = payload.get(candidate)
+        if isinstance(item, dict) and isinstance(item.get("models"), dict):
+            provider = item
+            break
+    if provider is None:
+        raise ValueError("Brak dostawcy w katalogu")
+    prices = {}
+    for model_id, model in provider["models"].items():
+        entry = _catalog_model_cost(model)
+        if entry is not None:
+            prices[str(model_id)] = entry
+    if not prices:
+        raise ValueError("Brak cen w katalogu")
+    return prices
+
+
+def decode_openrouter_pricing(data):
+    """Zdekoduj GET /models OpenRouter (ceny za token -> USD za 1M)."""
+    payload = _loads(data)
+    items = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        raise ValueError("Niepoprawny cennik")
+    prices = {}
+    million = Decimal(1000000)
+
+    def per_million(raw):
+        if raw is None:
+            return None
+        try:
+            value = Decimal(str(raw))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        if not value.is_finite() or value < 0:
+            return None
+        return value * million
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        model_id = str(item.get("id") or "").strip()
+        pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else None
+        if not model_id or not pricing:
+            continue
+        entry = _price_entry(
+            per_million(pricing.get("prompt")), per_million(pricing.get("completion")),
+            per_million(pricing.get("input_cache_read")),
+            per_million(pricing.get("input_cache_write")),
+            source="openrouter",
+        )
+        if entry is not None:
+            prices[model_id] = entry
+    if not prices:
+        raise ValueError("Brak cen w odpowiedzi")
+    return prices
+
+
 def provider_kind(provider_id, info=None):
     """Rozpoznaj adapter po ID dostawcy lub adresie baseURL."""
     pid = str(provider_id or "").strip().lower()
@@ -303,14 +477,13 @@ def download_url(url, token, timeout=15, max_bytes=MAX_RESPONSE_BYTES):
     if (parts.scheme not in ("https", "http") or not parts.hostname
             or "@" in parts.netloc):
         raise ValueError("Niedozwolony adres API")
-    request = Request(
-        url,
-        headers={
-            "Authorization": "Bearer " + token,
-            "User-Agent": "GoMeter/" + VERSION,
-            "Accept": "application/json",
-        },
-    )
+    headers = {
+        "User-Agent": "GoMeter/" + VERSION,
+        "Accept": "application/json",
+    }
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = Request(url, headers=headers)
     with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
         payload = response.read(max_bytes + 1)
     if len(payload) > max_bytes:
@@ -320,6 +493,66 @@ def download_url(url, token, timeout=15, max_bytes=MAX_RESPONSE_BYTES):
 
 def _get_json(url, token, timeout=15):
     return download_url(url, token, timeout=timeout)
+
+
+def fetch_pricing(provider_id, info=None, lang="pl", timeout=15, refresh=False):
+    """Pobierz ceny modeli właściwe dla dostawcy (USD za 1M tokenów).
+
+    GetVibeAPI: /v1/pricing z kluczem (warianty tras). OpenCode (Go): publiczny
+    katalog models.opencode.ai z fallbackiem models.dev. OpenRouter: /models.
+    Wynik jest cache'owany w pamięci 30 minut. Błąd cennika nigdy nie psuje
+    salda ani użycia — zwraca pusty słownik.
+    """
+    info = dict(info or {})
+    pid = str(provider_id or "").strip()
+    kind = provider_kind(pid, info)
+    cache_key = (kind, pid, str(info.get("base_url") or ""))
+    now = time.time()
+    cached = _PRICING_CACHE.get(cache_key)
+    if cached and not refresh and now - cached[0] < PRICING_TTL:
+        return cached[1], cached[2], cached[3]
+    token = provider_key(pid, info)
+    source = ""
+    prices = {}
+    try:
+        if kind == "getvibe":
+            origin = _origin(info.get("base_url"), "https://getvibeapi.com/v1") or "https://getvibeapi.com"
+            if token:
+                prices = decode_getvibe_pricing(_get_json(origin + "/v1/pricing", token, timeout))
+                source = "getvibe"
+        elif kind in ("opencode-go", "opencode"):
+            for url in (OPENCODE_CATALOG, MODELS_DEV_CATALOG):
+                try:
+                    raw = download_url(url, "", timeout=timeout, max_bytes=CATALOG_MAX_BYTES)
+                    prices = decode_catalog_pricing(raw, pid)
+                    source = "opencode" if url == OPENCODE_CATALOG else "models.dev"
+                    break
+                except Exception:
+                    continue
+        elif kind == "openrouter":
+            raw_base = str(info.get("base_url") or "https://openrouter.ai/api/v1").strip().rstrip("/")
+            if not _origin(raw_base):
+                raw_base = "https://openrouter.ai/api/v1"
+            prices = decode_openrouter_pricing(
+                _get_json(raw_base + "/models", token, timeout)
+            )
+            source = "openrouter"
+    except Exception:
+        prices, source = {}, ""
+    if prices:
+        _PRICING_CACHE[cache_key] = (now, prices, source, True)
+    return prices, source, bool(prices)
+
+
+def _with_prices(summary, provider_id, info, lang, timeout):
+    prices, source, _ = fetch_pricing(provider_id, info, lang, timeout)
+    if not prices:
+        return summary
+    if summary is None:
+        summary = {"currency": "USD", "source": provider_kind(provider_id, info)}
+    summary["prices"] = prices
+    summary["prices_source"] = source
+    return summary
 
 
 def fetch_provider_snapshot(provider_id, info=None, lang="pl", timeout=15, ref=None):
@@ -356,6 +589,7 @@ def fetch_provider_snapshot(provider_id, info=None, lang="pl", timeout=15, ref=N
                 summary["partial"] = True
         except Exception as exc:
             note(exc)
+        summary = _with_prices(summary, pid, info, lang, timeout)
         return summary, rows, " · ".join(errors)
 
     if kind == "opencode-go":
@@ -379,6 +613,7 @@ def fetch_provider_snapshot(provider_id, info=None, lang="pl", timeout=15, ref=N
             note(exc, True)
         if len(summary) == 2:
             summary = None
+        summary = _with_prices(summary, pid, info, lang, timeout)
         return summary, None, " · ".join(errors)
 
     if kind == "openrouter":
@@ -389,7 +624,8 @@ def fetch_provider_snapshot(provider_id, info=None, lang="pl", timeout=15, ref=N
             return None, None, tr(lang, "err_nokey")
         try:
             raw = _get_json(raw_base + "/credits", token, timeout)
-            return decode_openrouter_credits(raw), None, ""
+            summary = _with_prices(decode_openrouter_credits(raw), pid, info, lang, timeout)
+            return summary, None, ""
         except Exception as exc:
             note(exc, True)
             return None, None, " · ".join(errors)

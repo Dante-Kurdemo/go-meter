@@ -19,8 +19,8 @@ STRINGS = {
     "tab_days": {"pl": "Dni", "en": "Days"},
     "tab_costs": {"pl": "Koszty", "en": "Costs"},
     "help_0": {
-        "pl": "Wywołania, tokeny i koszt wg modeli dla wybranego dostawcy i okresu.",
-        "en": "Requests, tokens and cost by model for the selected provider and period.",
+        "pl": "Wywołania, tokeny i koszt wg modeli dla wybranego dostawcy i okresu. Cena IN/OUT to USD za 1M tokenów z cennika tego dostawcy (brak ceny nie jest zgadywany).",
+        "en": "Requests, tokens and cost by model for the selected provider and period. IN/OUT shows USD per 1M tokens from that provider's price list (missing prices are never guessed).",
     },
     "help_1": {
         "pl": "Dni według UTC, dla wybranego dostawcy. Kliknij nagłówek, aby zmienić sortowanie.",
@@ -60,7 +60,21 @@ STRINGS = {
     "col_output": {"pl": "Wyjście", "en": "Output"},
     "col_cache": {"pl": "Cache R", "en": "Cache R"},
     "col_usd": {"pl": "USD", "en": "USD"},
+    "col_price": {"pl": "CENA IN/OUT", "en": "PRICE IN/OUT"},
     "col_share": {"pl": "Udział", "en": "Share"},
+    "price_none": {"pl": "brak ceny u dostawcy", "en": "no price from provider"},
+    "price_tip": {
+        "pl": "Za 1M tokenów: wejście ${inp} · wyjście ${out}",
+        "en": "Per 1M tokens: input ${inp} · output ${out}",
+    },
+    "price_cache_tip": {
+        "pl": " · cache read ${cache}",
+        "en": " · cache read ${cache}",
+    },
+    "price_peak_note": {
+        "pl": " · mogą obowiązywać mnożniki godzin szczytu",
+        "en": " · peak-hour multipliers may apply",
+    },
     "cache_write": {"pl": "Zapis cache: ", "en": "Cache write: "},
     "no_data": {"pl": "Brak użycia dla tego dostawcy. ", "en": "No usage for this provider. "},
     "no_filter": {"pl": "Brak wywołań w tym filtrze. ", "en": "No calls in this filter. "},
@@ -77,6 +91,7 @@ STRINGS = {
     "today_utc": {"pl": "DZIŚ · UTC", "en": "TODAY · UTC"},
     "api_read": {"pl": "Odczyt API", "en": "API read"},
     "most_used": {"pl": "NAJCZĘŚCIEJ UŻYWANE · 7 DNI", "en": "MOST USED · 7 DAYS"},
+    "price_per_m": {"pl": "in ${inp} · out ${out} / 1M", "en": "in ${inp} · out ${out} / 1M"},
     "no_calls": {"pl": "Brak wywołań", "en": "No calls"},
     "delta_new": {"pl": "NOWE", "en": "NEW"},
     "label_requests": {"pl": "Wywołania dziś", "en": "Calls today"},
@@ -94,6 +109,7 @@ STRINGS = {
     "tooltip_balance": {"pl": "Saldo", "en": "Balance"},
     "tooltip_spend": {"pl": "Wydatki", "en": "Spend"},
     "tooltip_limits": {"pl": "Limity", "en": "Limits"},
+    "tooltip_prices": {"pl": "Ceny / 1M tokenów", "en": "Prices / 1M tokens"},
     "today_word": {"pl": "dziś", "en": "today"},
     "days_7_lower": {"pl": "7 dni", "en": "7 days"},
     "days_30_lower": {"pl": "30 dni", "en": "30 days"},

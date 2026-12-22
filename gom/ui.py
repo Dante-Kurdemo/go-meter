@@ -10,9 +10,9 @@ from PyQt5.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .format import compact, number, usd
+from .format import compact, number, price_short, usd
 from .i18n import state_label, tr
-from .models import Totals, group, today, total, within
+from .models import Totals, group, price_for, today, total, within
 from .render import ACCENT, BLUE, FG, SUB, TRACK, bar, box, font, logo, text
 
 STYLE = """
@@ -261,7 +261,7 @@ class Dashboard(QWidget):
         v.addWidget(self.tabs)
         self.stats_bar = Stats(self.lang)
         v.addWidget(self.stats_bar)
-        self.table = QTableWidget(0, 7)
+        self.table = QTableWidget(0, 8)
         self.table.setShowGrid(False)
         self.table.setWordWrap(False)
         self.table.setAlternatingRowColors(True)
@@ -272,7 +272,7 @@ class Dashboard(QWidget):
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(34)
         self.delegate = Share(self.table)
-        self.table.setItemDelegateForColumn(6, self.delegate)
+        self.table.setItemDelegateForColumn(7, self.delegate)
         v.addWidget(self.table, 1)
         self.help = label("", True)
         self.help.setWordWrap(True)
@@ -412,11 +412,12 @@ class Dashboard(QWidget):
             t.setSortingEnabled(False)
             t.clearContents()
             lang = self.lang
-            t.setColumnCount(7)
+            t.setColumnCount(8)
             t.setHorizontalHeaderLabels([
                 tr(lang, "col_day") if i == 1 else tr(lang, "col_model"),
                 tr(lang, "col_requests"), tr(lang, "col_input"), tr(lang, "col_output"),
-                tr(lang, "col_cache"), tr(lang, "col_usd"), tr(lang, "col_share"),
+                tr(lang, "col_cache"), tr(lang, "col_usd"), tr(lang, "col_price"),
+                tr(lang, "col_share"),
             ])
             header.setSectionResizeMode(QHeaderView.Interactive)
             header.setSectionResizeMode(0, QHeaderView.Stretch)
@@ -435,6 +436,7 @@ class Dashboard(QWidget):
                 ]
             self.stats_bar.update()
             chunks = group(data, "day" if i == 1 else "model")
+            prices = (self.stats or {}).get("prices") or self.summary.get("prices") or {}
             t.setRowCount(len(chunks))
             for n, (key, z) in enumerate(chunks):
                 name = str(key)
@@ -448,11 +450,32 @@ class Dashboard(QWidget):
                         title = number(val, lang)
                     hint = (tr(lang, "cache_write") + number(z.cache_write, lang)) if col == 4 else title
                     t.setItem(n, col, Item(title, val, hint))
+                if i == 1:
+                    t.setItem(n, 6, Item("", 0, "", True))
+                else:
+                    entry = price_for(prices, key)
+                    if entry:
+                        title = price_short(entry.get("input"), lang) + " / " + price_short(entry.get("output"), lang)
+                        if entry.get("peak"):
+                            title += " *"
+                        hint = tr(
+                            lang, "price_tip",
+                            inp=price_short(entry.get("input"), lang).lstrip("$"),
+                            out=price_short(entry.get("output"), lang).lstrip("$"),
+                        )
+                        if entry.get("cache_read") is not None:
+                            hint += tr(lang, "price_cache_tip", cache=price_short(entry.get("cache_read"), lang).lstrip("$"))
+                        if entry.get("peak"):
+                            hint += tr(lang, "price_peak_note")
+                        sort_val = float(entry.get("input") or 0)
+                        t.setItem(n, 6, Item(title, sort_val, hint, True))
+                    else:
+                        t.setItem(n, 6, Item("—", -1.0, tr(lang, "price_none"), True))
                 frac = z.calls * 100 / max(1, s.calls)
                 sep = "." if lang == "en" else ","
                 item = Item(f"{frac:.1f}%".replace(".", sep), frac)
                 item.setData(Qt.UserRole, frac)
-                t.setItem(n, 6, item)
+                t.setItem(n, 7, item)
             if not chunks:
                 if self.data is None:
                     self.help.setText(tr(lang, "no_local_db") + tr(lang, f"help_{i}"))
@@ -473,12 +496,13 @@ class Dashboard(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, "table") and self.table.columnCount() == 7:
+        if hasattr(self, "table") and self.table.columnCount() == 8:
             self.fit_columns()
 
     def fit_columns(self):
-        narrow = self.width() < 865
+        narrow = self.width() < 930
         self.table.setColumnHidden(4, narrow)
-        widths = (99, 91, 91, 91, 86, 109) if narrow else (106, 104, 104, 104, 106, 138)
+        self.table.setColumnHidden(6, self.tabs.currentIndex() == 1)
+        widths = (72, 72, 72, 72, 88, 112, 86) if narrow else (92, 92, 92, 86, 104, 128, 104)
         for col, width in enumerate(widths, 1):
             self.table.setColumnWidth(col, width)

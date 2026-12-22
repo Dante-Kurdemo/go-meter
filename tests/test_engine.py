@@ -11,15 +11,16 @@ from urllib.error import HTTPError
 
 from gom import opencode, paths
 from gom.api import (
-    NoRedirect, decode_generic_balance, decode_getvibe_key_usage, decode_getvibe_usage,
-    decode_opencode_billing, decode_opencode_limits, decode_openrouter_credits,
+    NoRedirect, decode_catalog_pricing, decode_generic_balance, decode_getvibe_key_usage,
+    decode_getvibe_pricing, decode_getvibe_usage, decode_opencode_billing,
+    decode_opencode_limits, decode_openrouter_credits, decode_openrouter_pricing,
     provider_kind, safe_error, _subscription_balance,
 )
 from gom.app import display_name, sample_data
 from gom.config import Settings, SettingsError, edit_value, load_config
 from gom.constants import UTC
-from gom.format import compact, number, usd
-from gom.models import Usage, desk_stats, group, total, within
+from gom.format import compact, number, price, price_short, usd
+from gom.models import Usage, desk_stats, group, price_for, total, within
 
 
 class SettingsTests(unittest.TestCase):
@@ -220,6 +221,78 @@ class ApiDecodeTests(unittest.TestCase):
             _subscription_balance(json.dumps({"hard_limit_usd": 5}), json.dumps({"total_usage": 39.713})),
             Decimal("4.60287"),
         )
+
+    def test_getvibe_pricing_variants(self):
+        raw = json.dumps({"currency": "USD", "data": [
+            {"model": "m1", "variants": [
+                {"addressAs": "m1", "inputUsd": 0.0185, "outputUsd": 0.0629,
+                 "cacheReadUsd": 0.003032, "isDefault": True},
+                {"addressAs": "m1:private", "inputUsd": 0.05, "outputUsd": 0.2,
+                 "isDefault": False},
+            ]},
+            {"model": "m2", "variants": [],
+             "pricing": {"priceTypical": {"input": 1.5, "output": 4.0}}},
+        ]})
+        prices = decode_getvibe_pricing(raw)
+        self.assertEqual(prices["m1"]["input"], Decimal("0.0185"))
+        self.assertEqual(prices["m1"]["output"], Decimal("0.0629"))
+        self.assertEqual(prices["m1:private"]["output"], Decimal("0.2"))
+        self.assertEqual(prices["m2"]["output"], Decimal("4.0"))
+        with self.assertRaises(ValueError):
+            decode_getvibe_pricing("{}")
+
+    def test_catalog_pricing_both_schemas(self):
+        flat = json.dumps({"opencode-go": {"models": {
+            "deepseek-v4.1-flash": {"cost": {
+                "input": 0.15, "output": 0.6, "cache_read": 0.003, "cache_write": 0.3,
+            }},
+        }}})
+        prices = decode_catalog_pricing(flat, "opencode-go")
+        self.assertEqual(prices["deepseek-v4.1-flash"]["input"], Decimal("0.15"))
+        self.assertEqual(prices["deepseek-v4.1-flash"]["cache_read"], Decimal("0.003"))
+        nested = json.dumps({"opencode-go": {"models": {
+            "glm-5.3": {
+                "cost": {"text": {
+                    "input": {"price": 1.4, "cache": {"read": 0.26}},
+                    "output": {"price": 4.4},
+                }},
+            },
+            "fast": {
+                "cost": {"text": {
+                    "input": {"price": 0.3, "cache": {"read": 0.006}},
+                    "output": {"price": 1.2},
+                }},
+                "multipliers": [{"factor": 2}],
+            },
+        }}})
+        prices = decode_catalog_pricing(nested, "opencode-go")
+        self.assertEqual(prices["glm-5.3"]["output"], Decimal("4.4"))
+        self.assertEqual(prices["glm-5.3"]["cache_read"], Decimal("0.26"))
+        self.assertTrue(prices["fast"].get("peak"))
+        self.assertNotIn("peak", prices["glm-5.3"])
+
+    def test_openrouter_pricing(self):
+        raw = json.dumps({"data": [{
+            "id": "vendor/model",
+            "pricing": {"prompt": "0.000002", "completion": "0.000006",
+                        "input_cache_read": "0.0000005"},
+        }]})
+        prices = decode_openrouter_pricing(raw)
+        self.assertEqual(prices["vendor/model"]["input"], Decimal("2.000000"))
+        self.assertEqual(prices["vendor/model"]["output"], Decimal("6.000000"))
+        self.assertEqual(prices["vendor/model"]["cache_read"], Decimal("0.500000"))
+
+    def test_price_lookup_and_format(self):
+        prices = {"m1": {"input": Decimal("0.0185"), "output": Decimal("0.0629")}}
+        self.assertIs(price_for(prices, "m1"), prices["m1"])
+        self.assertIs(price_for(prices, "m1:variant"), prices["m1"])
+        self.assertIsNone(price_for(prices, "other"))
+        self.assertIsNone(price_for({}, "m1"))
+        self.assertEqual(price_short(Decimal("0.0185"), "en"), "$0.0185")
+        self.assertEqual(price_short(Decimal("0.0185"), "pl"), "$0,0185")
+        self.assertEqual(price_short(Decimal("0.5"), "en"), "$0.50")
+        self.assertEqual(price_short(Decimal("2.8"), "en"), "$2.80")
+        self.assertEqual(price(Decimal("0"), "en"), "0.00")
 
     def test_provider_kind_and_errors(self):
         self.assertEqual(provider_kind("getvibe", {}), "getvibe")
