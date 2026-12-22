@@ -1,75 +1,146 @@
-# Go Meter 2.1 • Kai • uniwersalny monitor OpenCode
+# Go Meter
 
-Go Meter to widget pulpitu (Conky albo panel Qt) i okno szczegółów pokazujące zużycie OpenCode dla **dowolnych dostawców**: aktywny dostawca jest brany z konfiguracji OpenCode (`model` w `~/.config/opencode/opencode.json`), a użycie z lokalnej bazy OpenCode (`~/.local/share/opencode/opencode.db`). Gdy dostawca udostępnia API salda lub limitów, widget pokazuje też saldo i limity.
+Track **OpenCode usage on your Linux desktop**. See requests, tokens, cache reads and recorded costs by provider, model and UTC day. The local dashboard works without an API key. Supported providers can also show balance, limits and model prices.
 
-## Co pokazuje
+<p align="center">
+  <img src="assets/widget-preview.svg" width="31%" alt="Go Meter desktop widget showing sample balance and seven days of activity">
+  <img src="assets/dashboard-preview.svg" width="66%" alt="Go Meter dashboard showing seven days of sample requests, tokens, costs and prices by model">
+</p>
 
-- **Saldo** — jeśli dostawca ma znane API salda (GetVibeAPI, OpenCode Go, OpenRouter lub typowe API OpenAI-compatible).
-- **Limity** — jeśli dostawca je udostępnia (np. OpenCode Go: 5 godzin, tydzień, miesiąc).
-- **Dziś / 7 dni / 30 dni** — koszt w USD, gdy dostawca lub OpenCode go zapisuje; w przeciwnym razie liczba tokenów. Mini-wykres 7 dni z pulsującym słupkiem dnia dzisiejszego.
-- **Wywołania, tokeny i cache dziś (UTC)** oraz **najczęściej używane modele z 7 dni z ceną IN/OUT za 1M tokenów**.
-- **Ceny modeli** pochodzą wyłącznie z cennika właściwego dostawcy (GetVibeAPI: `GET /v1/pricing` z wariantami tras; OpenCode Go/OpenCode: katalog `models.opencode.ai` z fallbackiem `models.dev`; OpenRouter: `GET /models`). Cennik jest cache'owany 30 minut, a jego błąd nigdy nie psuje salda ani użycia. Brak ceny jest pokazywany jako „—”, bez zgadywania. Modele z mnożnikami godzin szczytu (np. OpenCode Go) mają `*` i opis w dymku.
-- **Okno szczegółów**: kafelki salda/dzisiaj/30 dni, filtry okresu (dziś, 7, 30 dni), zakładki Modele / Dni / Koszty, kolumna CENA IN/OUT, sortowanie i udziały procentowe.
-- **Zasobnik**: ikona z saldem (albo dzisiejszym użyciem), dymek z pełnym podsumowaniem, menu wyboru dostawcy (`Auto (OpenCode)` lub konkretny dostawca), języka PL/EN i „Tylko główny ekran”.
-- Interfejs PL/EN (`language = pl|en`), `show_only_main_screen = yes` (domyślnie widget tylko na głównym pulpicie), skalowanie, kolory i liczba modeli w `settings.ini`.
+Both screenshots use the offline demo. Go Meter never runs models, tops up accounts or edits OpenCode settings.
 
-## Dostawcy
+## Try it in a minute
 
-| Dostawca | Rozpoznanie | Saldo / użycie |
+From a checkout or extracted source archive, install the required packages on Debian or Ubuntu and open the demo.
+
+```bash
+sudo apt install python3 python3-pyqt5 fonts-dejavu-core
+./start.sh --demo
+```
+
+The demo uses sample data. It skips OpenCode configuration, keys, usage history and network requests. Close it with **Quit**. To see your own usage without contacting any provider, run OpenCode at least once, then start a local session.
+
+```bash
+./start.sh --local-only
+```
+
+Go Meter requires Linux, Python 3.9+ and PyQt5. The floating Qt panel works without Conky. On X11, install `conky-all` with Imlib2 and optionally `wmctrl` for first-workspace placement. On Wayland, the default is Qt and the compositor controls placement.
+
+## Install or update
+
+Run as your desktop user. The installer uses `/usr/bin/python3` by default. Set `PYTHON` to another interpreter with PyQt5 if needed.
+
+```bash
+./install.sh
+~/.local/bin/go-meter
+```
+
+This installs the application in `$XDG_DATA_HOME/go-meter` (usually `~/.local/share/go-meter`), adds a **Go Meter** menu entry with an **Open demo** action and creates the command in `~/.local/bin`. Add that directory to your `PATH` to use `go-meter` from any terminal.
+
+- Run `go-meter --demo` for sample data or `go-meter --local-only` for a session with provider requests disabled.
+- A second launch opens the running dashboard. Quit the existing instance before changing startup flags. Demo runs separately.
+- To update, quit Go Meter and run `./install.sh` again from the new checkout. Settings and saved keys are kept.
+- For a custom location, set `PREFIX` to a dedicated empty application directory and `BIN_DIR` to a command directory. Use the same absolute paths and Python interpreter when updating or uninstalling.
+
+### Remove
+
+Quit Go Meter, then run one command from the checkout.
+
+```bash
+./uninstall.sh          # Keep settings, saved keys and state
+./uninstall.sh --purge  # Also delete the Go Meter configuration, saved keys and state
+```
+
+Both commands remove the Go Meter login entry. A manifest records the installed files and their checksums. Updates and removal preserve unrelated files and locally modified program files. Keep the installation directory dedicated to the app. OpenCode files are left untouched.
+
+## First run
+
+1. **Check the provider.** Auto follows the `model` field in the global [OpenCode configuration](https://opencode.ai/docs/config/). Without a default model, it uses the most recently active provider in the last 30 UTC days, then the first configured provider. Project overrides and interactive model changes are outside this scope.
+2. **Choose a view.** Open **Settings → General** in the dashboard or tray. Select a provider, language, corner, scale, model count, compact mode and startup behavior. **Advanced (INI)** exposes the full [settings template](settings.ini). The UI follows the system language by default, using Polish for Polish locales and English otherwise.
+3. **Explore usage.** Select Today, 7 days or 30 days and switch between Models, Days and Costs. Click a heading to sort. Share is based on request count. Costs filters for positive recorded costs. The top cards always cover today and the last 30 days.
+4. **Open the dashboard again.** Click the tray icon, double-click the floating Qt panel or run the command again. With a tray, closing the dashboard hides it. Without a tray, closing the window exits Go Meter.
+
+### Live API access
+
+Set **Settings → General → Live API access** to control outgoing requests.
+
+| Setting | INI value | Behavior |
 |---|---|---|
-| GetVibeAPI | `getvibe` lub host `getvibeapi.com` | `GET /api/key/usage` (saldo, dziś, miesiąc, limit klucza) + `GET /v1/usage?group_by=day,model&period=30d` (wiersze z kosztem) |
-| OpenCode Go | `opencode-go` / `opencode` lub host `opencode.ai` | `GET /inference/go/v1/usage` (limity) + `GET /console/api/billing/status` (saldo); użycie z lokalnej bazy |
-| OpenRouter | `openrouter` lub host `openrouter.ai` | `GET /api/v1/credits` |
-| Dowolny OpenAI-compatible | inny dostawca z `baseURL` | próba `GET {base}/balance`, `{base}/dashboard/billing/subscription` + `/usage`; brak salda nie jest błędem — zostaje użycie z lokalnej bazy |
+| Built-in hosts only (default) | `known` | Allow the built-in provider domains below and their `api.` hosts over HTTPS on port 443. Other providers still show local usage. |
+| Off (local usage only) | `off` | Use the OpenCode database without requesting balance, limits or prices. |
+| Include custom API URLs | `all` | Also allow configured provider URLs, including generic balance checks. Enable this only if you trust every configured `baseURL`. |
 
-Wybór dostawcy: `[monitor] provider = auto` (domyślnie — podąża za `model` z konfiguracji OpenCode) albo konkretne ID, np. `provider = getvibe`. Lista dostawców w menu zasobnika zawiera konfigurację OpenCode, dostawców znalezionych w lokalnej bazie oraz aktywnego dostawcę.
+A provider key is sent to the selected API origin. A configured address that fails validation disables that request. HTTP is accepted only for `localhost`, `127.0.0.1` or `[::1]` with custom URLs enabled. Requests use GET, block redirects and read at most 8 MiB per response, or 16 MiB for public catalogs. An in-progress refresh may finish after you change settings.
 
-## Klucze API
+| Provider ID or domain | Optional live data |
+|---|---|
+| `getvibe` · `getvibeapi.com` | Balance and key limit from `/api/key/usage`, activity from `/v1/usage`, model and route prices from `/v1/pricing` |
+| `opencode-go`, `opencode` · `opencode.ai` | Limits from `/inference/go/v1/usage`, balance from `/console/api/billing/status`, prices from the public `models.opencode.ai` catalog with `models.dev` fallback |
+| `openrouter` · `openrouter.ai` | Credits and prices from `/api/v1/credits` and `/api/v1/models` |
+| Other providers with a `baseURL` | With `network = all`, try `{base}/balance`, `{origin}/v1/balance`, then `{base}/dashboard/billing/subscription` and `{base}/dashboard/billing/usage`. Support varies by provider. |
 
-Klucze nigdy nie trafiają do INI ani do logów. Kolejność odczytu dla dostawcy `<id>`:
+OpenCode's public catalogs receive no API key. Prices are cached in memory for 30 minutes and matched by provider and exact model ID. IN/OUT is USD per million tokens. A star indicates possible pricing multipliers. Missing prices appear as a dash. The app never uses the price list to estimate missing costs.
 
-1. `~/.config/go-meter/keys/<id>` (plik 0600, właściciel = użytkownik),
-2. zmienna środowiskowa `<ID>_API_KEY` (np. `GETVIBE_API_KEY`),
-3. `provider.<id>.options.apiKey` z `~/.config/opencode/opencode.json` (obsługa `{env:NAZWA}` i `{file:ścieżka}`),
-4. dla dostawców `opencode*` dodatkowo zgodnościowy plik `~/.config/go-meter/api-key` (0600).
+### Keys and privacy
 
-Klucz można też wpisać w Ustawieniach → „Zmień klucz” (zapis do `keys/<id>` albo tylko bieżąca sesja). Monitor wyłącznie odczytuje dane (GET); nie wywołuje modeli, nie doładowuje konta i nie przełącza ustawień dostawcy.
+No key is required for local activity. To use live data, choose a provider and click **Change key**. The default keeps the key in memory for this session. Saving writes a **plaintext** file readable only by your user. **Remove saved key** deletes only the selected provider's Go Meter file. Environment, session, OpenCode and legacy keys can still apply.
 
-## Źródła danych
+The first available key wins, in this order.
 
-- **Lokalna baza OpenCode** (`GO_METER_OPENCODE_DB` może wskazać inną ścieżkę) — czytana tylko do odczytu (`mode=ro`) co 10 s. Z tabeli `session_message` (wiadomości asystenta z `tokens`) liczone są wywołania, tokeny wejścia/wyjścia, reasoning, cache read/write oraz `cost` (jeśli OpenCode go zapisał), pogrupowane po dniu UTC, dostawcy i modelu. Działa dla każdego dostawcy i modelu użytego w OpenCode.
-- **API dostawcy** — czytane co `interval` sekund (domyślnie 60). Przekierowania HTTP są blokowane, klucz wysyłany tylko pod skonfigurowany adres HTTPS (HTTP dozwolone tylko dla localhost), odpowiedzi ograniczone do 8 MB. Błędy nie ujawniają treści odpowiedzi.
-- **Zgodność w tył**: GetVibe zwraca dane użycia tylko za dostępny okres (ich `/v1/usage` oznacza to jako `complete: false`); wtedy widget pokazuje to, co dostarczył dostawca i lokalna baza nie jest mieszana z serwerowymi wierszami tego dostawcy.
+1. The current session override for this provider.
+2. `~/.config/go-meter/keys/<provider-id>` (special characters such as `/` are percent-encoded).
+3. `<PROVIDER_ID>_API_KEY`, uppercased with punctuation replaced by underscores, such as `OPENCODE_GO_API_KEY`.
+4. `provider.<id>.options.apiKey` in OpenCode, including `{env:NAME}` and `{file:path}`. Relative paths are resolved beside the selected configuration file.
+5. The shared legacy `~/.config/go-meter/api-key`, only for `opencode` and `opencode-go`.
 
-## Uruchomienie
+Use regular files owned by your user with mode `0600` for keys. Keep secrets out of `settings.ini`, screenshots and issue reports. External desktop helpers receive a limited environment.
 
-    ~/bin/go-meter-run            # normalnie (albo python3 -B meter.py)
-    ~/bin/go-meter-run --demo     # dane przykładowe, bez sieci
-    ~/bin/go-meter-run --autostart
+## Data and troubleshooting
 
-Wymagania: systemowy Python 3.9+, PyQt5, Conky z Imlib2 (opcjonalnie; jest zapasowy panel Qt), `wmctrl` (przypinanie do pulpicie), `fonts-dejavu-core`. Ustawienia: `~/.config/go-meter/settings.ini` (0600). Runtime: `/run/user/<uid>/go-meter-<uid>/` (`status.json` dla HUD, `go.png`/`go.conf` dla Conky, `lock`). HUD `~/bin/kai-side-hud.py` czyta `status.json` i pokazuje dzisiejsze użycie oraz saldo bez własnych zapytań do API.
+| What you see | What to check |
+|---|---|
+| No database or unreadable database | Run OpenCode first. Check the path, permissions and schema. Supported SQLite layouts use `session_message` or the older `message` table. |
+| Wrong provider | Select it manually. Go Meter reads `~/.config/opencode/opencode.json`, falling back to `opencode.jsonc`. Use `GO_METER_OPENCODE_CONFIG` to choose another trusted file. |
+| LOCAL or no balance | Local reporting works independently. Check API access, provider support and key priority. A 401 means the provider rejected the key. |
+| PARTIAL | A provider returned incomplete coverage or only some requests succeeded. Check the dashboard note and the time of the last read. |
+| No desktop widget | Check `[desktop] mode`. Use `window` to force Qt, `auto` for automatic selection or `off` for dashboard and tray only. |
 
-## Kod
+Local usage is read in the background about every 10 seconds from `~/.local/share/opencode/opencode.db` in SQLite read-only mode. Set `GO_METER_OPENCODE_DB` to override the path. Standard XDG data, config, state and runtime directories are respected.
 
-Pakiet `gom/`, cienki punkt wejścia `meter.py`:
+Each local assistant message with token data counts as one request. Tokens are input plus output. Cache reads are shown separately. Provider activity rows take precedence over local rows, even when marked partial. They are never added together. A failed provider report falls back to local rows. All periods use UTC and include today.
 
-- `gom/constants.py` • nazwy, hosty, wersja
-- `gom/paths.py` • ścieżki XDG, OpenCode, prywatne pliki kluczy
-- `gom/format.py` • liczby, skróty, USD, czas
-- `gom/models.py` • `Usage`, `Totals`, grupowanie, `desk_stats`
-- `gom/opencode.py` • konfiguracja OpenCode, aktywny model/dostawca, klucze, lokalna baza użycia
-- `gom/api.py` • adaptery dostawców (GetVibe, OpenCode Go, OpenRouter, generic), dekodery i bezpieczne pobieranie
-- `gom/config.py` • walidacja INI i edycja z zachowaniem komentarzy
-- `gom/render.py` • widget Conky (rysunek PNG), ikona zasobnika, logo
-- `gom/ui.py` • okno szczegółów: kafelki, zakładki, tabela, motyw
-- `gom/desktop.py` • zasobnik, menu dostawcy, dialog klucza, autostart, Conky/panel Qt, dymek
-- `gom/app.py` • koordynator: wykrywanie zmian konfiguracji OpenCode, wątki odczytu, pętla Qt, `status.json`
-- `conky.conf.in` • szablon prywatnej instancji Conky
+An explicit zero cost is valid. Missing costs appear as a dash in the table. If any row in the 30-day window lacks a cost, the widget uses tokens throughout. A calendar-month summary never fills the rolling 30-day card. Missing history is distinct from a successful read with zero activity.
 
-Testy offline:
+Go Meter creates `~/.config/go-meter/settings.ini` on first normal launch. A minimal configuration for local usage is below.
 
-    cd ~/projekty/go-meter && QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m unittest discover -s tests
+```ini
+[monitor]
+provider = auto
+language = auto
+network = off
+interval = 60
 
-## English
+[desktop]
+mode = auto
+corner = bottom_right
+scale = 0.9
+top_models = 3
+compact = no
+show_only_main_screen = yes
+```
 
-Go Meter 2.1 is a universal Linux desktop monitor for OpenCode usage with any provider. It follows the active provider/model from `~/.config/opencode/opencode.json`, aggregates calls, tokens, cache and recorded cost from the local OpenCode SQLite database, and enhances them with balance/limits when the provider exposes a known API (GetVibeAPI, OpenCode Go, OpenRouter, generic OpenAI-compatible endpoints). The Conky/Qt widget shows balance, today/7/30-day spend or tokens, a 7-day chart, today's calls/tokens/cache and top models with input/output prices per 1M tokens. Prices come only from the selected provider's own catalog (GetVibeAPI `/v1/pricing`, OpenCode catalog/models.dev for OpenCode Go, OpenRouter `/models`), are cached for 30 minutes and never fall back to another provider's price list; missing prices show as “—” and peak-hour multipliers are marked with `*`. The tray menu lets you switch provider (Auto or explicit ID), language (PL/EN) and main-screen-only mode. The dashboard offers balance/today/30-day tiles, period filters, Models/Days/Costs tabs and a PRICE IN/OUT column. Keys are read from `~/.config/go-meter/keys/<id>`, `<ID>_API_KEY`, or OpenCode provider configuration; nothing is written to logs and the monitor only performs read-only requests.
+For status bars, the running app publishes a private `status.json` in `$XDG_RUNTIME_DIR/go-meter-<uid>/` (usually under `/run/user/<uid>`). It includes provider, model, balance, limits, usage, source, coverage and timestamps. Unknown amounts or counts are JSON `null`. The historical field `month_cost` means **trailing 30 days**. The file is removed on normal exit.
+
+## Development
+
+Run the offline test suite from the repository root.
+
+```bash
+QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m unittest discover -s tests
+```
+
+See [Contributing](CONTRIBUTING.md) for the module guide and adapter checklist, [Security](SECURITY.md) for private reporting and the [Changelog](CHANGELOG.md) for release notes.
+
+## License
+
+[MIT](LICENSE)
