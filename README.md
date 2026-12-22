@@ -15,13 +15,13 @@ From a checkout or extracted source archive, install the required packages on De
 
 ```bash
 sudo apt install python3 python3-pyqt5 fonts-dejavu-core
-./start.sh --demo
+bash start.sh --demo
 ```
 
 The demo uses sample data. It skips OpenCode configuration, keys, usage history and network requests. Close it with **Quit**. To see your own usage without contacting any provider, run OpenCode at least once, then start a local session.
 
 ```bash
-./start.sh --local-only
+bash start.sh --local-only
 ```
 
 Go Meter requires Linux, Python 3.9+ and PyQt5. The floating Qt panel works without Conky. On X11, install `conky-all` with Imlib2 and optionally `wmctrl` for first-workspace placement. On Wayland, the default is Qt and the compositor controls placement.
@@ -31,7 +31,7 @@ Go Meter requires Linux, Python 3.9+ and PyQt5. The floating Qt panel works with
 Run as your desktop user. The installer uses `/usr/bin/python3` by default. Set `PYTHON` to another interpreter with PyQt5 if needed.
 
 ```bash
-./install.sh
+bash install.sh
 ~/.local/bin/go-meter
 ```
 
@@ -39,7 +39,7 @@ This installs the application in `$XDG_DATA_HOME/go-meter` (usually `~/.local/sh
 
 - Run `go-meter --demo` for sample data or `go-meter --local-only` for a session with provider requests disabled.
 - A second launch opens the running dashboard. Quit the existing instance before changing startup flags. Demo runs separately.
-- To update, quit Go Meter and run `./install.sh` again from the new checkout. Settings and saved keys are kept.
+- To update, quit Go Meter and run `bash install.sh` again from the new checkout. Settings and saved keys are kept.
 - For a custom location, set `PREFIX` to a dedicated empty application directory and `BIN_DIR` to a command directory. Use the same absolute paths and Python interpreter when updating or uninstalling.
 
 ### Remove
@@ -47,8 +47,8 @@ This installs the application in `$XDG_DATA_HOME/go-meter` (usually `~/.local/sh
 Quit Go Meter, then run one command from the checkout.
 
 ```bash
-./uninstall.sh          # Keep settings, saved keys and state
-./uninstall.sh --purge  # Also delete the Go Meter configuration, saved keys and state
+bash uninstall.sh          # Keep settings, saved keys and state
+bash uninstall.sh --purge  # Also delete the Go Meter configuration, saved keys and state
 ```
 
 Both commands remove the Go Meter login entry. A manifest records the installed files and their checksums. Updates and removal preserve unrelated files and locally modified program files. Keep the installation directory dedicated to the app. OpenCode files are left untouched.
